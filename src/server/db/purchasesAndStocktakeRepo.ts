@@ -629,7 +629,33 @@ export class PurchasesAndStocktakeRepository {
           .run(existing.paidAmount, now, existing.treasuryId);
       }
 
-      // 2) Clear previous batches, items, and purchase payout transactions
+      // 2) Reverse the old receipt valuation before replacing its source lines.
+      for (const oldItem of existing.items) {
+        const reversedExactLayer = this.costing.reverseUnconsumedPurchaseReceipt({
+          productId: oldItem.productId,
+          activityId: settings.activityId,
+          purchaseId,
+          purchaseItemId: oldItem.id,
+          actorName,
+          createdAt: now,
+        });
+        if (!reversedExactLayer) {
+          // Legacy receipts have no source-linked cost layer; reverse them using
+          // the configured valuation method, failing safely if cost basis is short.
+          this.costing.consumeForStockOut({
+            productId: oldItem.productId,
+            activityId: settings.activityId,
+            quantity: oldItem.quantity,
+            sourceType: 'PURCHASE_EDIT_LEGACY_REVERSAL',
+            sourceId: `${purchaseId}:${oldItem.id}`,
+            actorName,
+            notes: 'عكس توريد قديم عند تعديل فاتورة المشتريات',
+            createdAt: now,
+          });
+        }
+      }
+
+      // 3) Clear previous batches, items, and purchase payout transactions
       this.db.prepare('DELETE FROM product_batches WHERE purchase_id = ?').run(purchaseId);
       this.db.prepare('DELETE FROM purchase_items WHERE purchase_id = ?').run(purchaseId);
       this.db
@@ -680,8 +706,9 @@ export class PurchasesAndStocktakeRepository {
             item.lineTotal
           );
 
+        let createdBatchId: string | null = null;
         if (item.batchCode || item.expiryDate) {
-          this.deps.batchRepo.createBatch({
+          const batch = this.deps.batchRepo.createBatch({
             productId: item.product.id,
             batchCode: item.batchCode || `LOT-${existing.purchaseNumber.slice(-4)}`,
             expiryDate: item.expiryDate,
@@ -691,7 +718,21 @@ export class PurchasesAndStocktakeRepository {
             purchaseId,
             syncProductStock: false,
           });
+          createdBatchId = batch.id;
         }
+        this.costing.receiveStock({
+          productId: item.product.id,
+          activityId: item.product.activityId,
+          sourceType: 'purchase_line',
+          sourceId: purchaseId,
+          sourceLineId: item.id,
+          batchId: createdBatchId,
+          quantity: item.quantity,
+          unitCost: item.unitCost,
+          receivedAt: now,
+          actorName,
+          notes: `استلام معدل لفاتورة مشتريات ${existing.purchaseNumber}`,
+        });
 
         const nextSale = item.newSalePrice ?? item.product.currentSalePrice;
         const priceChanged =
