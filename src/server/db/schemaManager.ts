@@ -333,6 +333,97 @@ export class SchemaManager {
         FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS activity_inventory_policies (
+        activity_id TEXT PRIMARY KEY,
+        valuation_method TEXT NOT NULL DEFAULT 'FIFO' CHECK (valuation_method IN ('FIFO', 'MOVING_AVERAGE')),
+        default_issue_policy TEXT NOT NULL DEFAULT 'FIFO' CHECK (default_issue_policy IN ('FEFO', 'FIFO', 'MANUAL')),
+        locked_at TEXT,
+        policy_version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS inventory_cost_layers (
+        id TEXT PRIMARY KEY,
+        product_id TEXT NOT NULL,
+        activity_id TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        source_line_id TEXT,
+        batch_id TEXT,
+        received_at TEXT NOT NULL,
+        sequence_no INTEGER NOT NULL DEFAULT 0,
+        original_qty REAL NOT NULL,
+        remaining_qty REAL NOT NULL,
+        unit_cost REAL NOT NULL,
+        original_value REAL NOT NULL,
+        remaining_value REAL NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
+        FOREIGN KEY (batch_id) REFERENCES product_batches(id) ON DELETE SET NULL,
+        CHECK (original_qty >= 0),
+        CHECK (remaining_qty >= 0),
+        CHECK (unit_cost >= 0),
+        CHECK (original_value >= 0),
+        CHECK (remaining_value >= 0)
+      );
+
+      CREATE TABLE IF NOT EXISTS inventory_cost_transactions (
+        id TEXT PRIMARY KEY,
+        product_id TEXT NOT NULL,
+        activity_id TEXT NOT NULL,
+        movement_type TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        quantity_delta REAL NOT NULL,
+        value_delta REAL NOT NULL,
+        unit_cost REAL NOT NULL DEFAULT 0,
+        actor_name TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS inventory_cost_allocations (
+        id TEXT PRIMARY KEY,
+        invoice_id TEXT NOT NULL,
+        invoice_item_id TEXT NOT NULL,
+        layer_id TEXT,
+        quantity REAL NOT NULL,
+        unit_cost REAL NOT NULL,
+        total_cost REAL NOT NULL,
+        valuation_method TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE CASCADE,
+        FOREIGN KEY (invoice_item_id) REFERENCES invoice_items(id) ON DELETE CASCADE,
+        FOREIGN KEY (layer_id) REFERENCES inventory_cost_layers(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS inventory_batch_issue_allocations (
+        id TEXT PRIMARY KEY,
+        invoice_id TEXT NOT NULL,
+        invoice_item_id TEXT NOT NULL,
+        batch_id TEXT NOT NULL,
+        quantity REAL NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE CASCADE,
+        FOREIGN KEY (invoice_item_id) REFERENCES invoice_items(id) ON DELETE CASCADE,
+        FOREIGN KEY (batch_id) REFERENCES product_batches(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS inventory_cost_migration_issues (
+        id TEXT PRIMARY KEY,
+        product_id TEXT NOT NULL,
+        issue_code TEXT NOT NULL,
+        expected_qty REAL NOT NULL DEFAULT 0,
+        observed_qty REAL NOT NULL DEFAULT 0,
+        details TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at TEXT NOT NULL,
+        resolved_at TEXT,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS store_promotions (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -540,6 +631,131 @@ export class SchemaManager {
     this.safeAlter(`ALTER TABLE store_settings ADD COLUMN custom_activities_json TEXT NOT NULL DEFAULT '[]'`);
     this.safeAlter(`ALTER TABLE customers ADD COLUMN opening_balance REAL NOT NULL DEFAULT 0`);
     this.safeAlter(`ALTER TABLE suppliers ADD COLUMN opening_balance REAL NOT NULL DEFAULT 0`);
+    this.backfillLegacyInventoryCostLayers();
+  }
+
+  /**
+   * Creates an auditable opening cost basis for legacy on-hand stock.
+   * This is idempotent and never rewrites historical invoice costs or stock quantities.
+   */
+  private backfillLegacyInventoryCostLayers(): void {
+    const now = new Date().toISOString();
+
+    this.db.prepare(`
+      INSERT OR IGNORE INTO activity_inventory_policies
+        (activity_id, valuation_method, default_issue_policy, locked_at, policy_version, created_at, updated_at)
+      SELECT activity_id, 'FIFO', 'FIFO', NULL, 1, ?, ?
+      FROM (
+        SELECT DISTINCT activity_id FROM products
+        UNION
+        SELECT activity_id FROM store_settings WHERE activity_id IS NOT NULL AND activity_id != ''
+      )
+      WHERE activity_id IS NOT NULL AND activity_id != ''
+    `).run(now, now);
+
+    this.db.prepare(`
+      INSERT OR IGNORE INTO inventory_cost_layers (
+        id, product_id, activity_id, source_type, source_id, source_line_id, batch_id,
+        received_at, sequence_no, original_qty, remaining_qty, unit_cost,
+        original_value, remaining_value, created_at
+      )
+      SELECT
+        'legacy-batch-' || b.id, b.product_id, p.activity_id, 'legacy_batch', b.id, NULL, b.id,
+        b.created_at, b.rowid, b.qty, b.qty, b.cost_price,
+        ROUND(b.qty * b.cost_price, 6), ROUND(b.qty * b.cost_price, 6), ?
+      FROM product_batches b
+      JOIN products p ON p.id = b.product_id
+      WHERE b.qty > 0 AND b.cost_price > 0
+    `).run(now);
+
+    this.db.prepare(`
+      INSERT OR IGNORE INTO inventory_cost_layers (
+        id, product_id, activity_id, source_type, source_id, source_line_id, batch_id,
+        received_at, sequence_no, original_qty, remaining_qty, unit_cost,
+        original_value, remaining_value, created_at
+      )
+      SELECT
+        'legacy-opening-' || p.id, p.id, p.activity_id, 'legacy_opening', p.id, NULL, NULL,
+        p.updated_at, 0, MAX(0, p.stock_qty - COALESCE(b.batch_qty, 0)),
+        MAX(0, p.stock_qty - COALESCE(b.batch_qty, 0)), p.current_cost_price,
+        ROUND(MAX(0, p.stock_qty - COALESCE(b.batch_qty, 0)) * p.current_cost_price, 6),
+        ROUND(MAX(0, p.stock_qty - COALESCE(b.batch_qty, 0)) * p.current_cost_price, 6), ?
+      FROM products p
+      LEFT JOIN (
+        SELECT product_id, SUM(qty) AS batch_qty
+        FROM product_batches
+        GROUP BY product_id
+      ) b ON b.product_id = p.id
+      WHERE p.stock_qty - COALESCE(b.batch_qty, 0) > 0.0001
+        AND p.current_cost_price > 0
+    `).run(now);
+
+    const issue = this.db.prepare(`
+      INSERT OR IGNORE INTO inventory_cost_migration_issues
+        (id, product_id, issue_code, expected_qty, observed_qty, details, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'open', ?)
+    `);
+
+    const mismatches = this.db.prepare(`
+      SELECT p.id, p.name, p.stock_qty, COALESCE(SUM(b.qty), 0) AS batch_qty
+      FROM products p
+      LEFT JOIN product_batches b ON b.product_id = p.id
+      GROUP BY p.id
+      HAVING COALESCE(SUM(b.qty), 0) - p.stock_qty > 0.0001
+    `).all() as Array<{ id: string; name: string; stock_qty: number; batch_qty: number }>;
+
+    for (const row of mismatches) {
+      issue.run(
+        'legacy-batch-overstock-' + row.id,
+        row.id,
+        'BATCH_QTY_EXCEEDS_PRODUCT_STOCK',
+        Number(row.stock_qty || 0),
+        Number(row.batch_qty || 0),
+        'مجموع كميات التشغيلات أكبر من رصيد الصنف؛ يلزم إجراء تسوية قبل البيع بالتكلفة الجديدة.',
+        now
+      );
+    }
+
+    const invalidCosts = this.db.prepare(`
+      SELECT p.id, p.name, p.stock_qty, p.current_cost_price
+      FROM products p
+      WHERE p.stock_qty > 0
+        AND p.current_cost_price <= 0
+        AND NOT EXISTS (
+          SELECT 1 FROM product_batches b
+          WHERE b.product_id = p.id AND b.qty > 0 AND b.cost_price > 0
+        )
+    `).all() as Array<{ id: string; name: string; stock_qty: number; current_cost_price: number }>;
+
+    for (const row of invalidCosts) {
+      issue.run(
+        'legacy-missing-cost-' + row.id,
+        row.id,
+        'MISSING_LEGACY_COST_BASIS',
+        Number(row.stock_qty || 0),
+        0,
+        'رصيد الصنف القديم لا يحتوي على تكلفة موثوقة؛ يجب تحديد تكلفة افتتاحية قبل البيع.',
+        now
+      );
+    }
+
+    const invalidBatches = this.db.prepare(`
+      SELECT id, product_id, qty, cost_price
+      FROM product_batches
+      WHERE qty > 0 AND (cost_price <= 0 OR cost_price IS NULL)
+    `).all() as Array<{ id: string; product_id: string; qty: number; cost_price: number }>;
+
+    for (const row of invalidBatches) {
+      issue.run(
+        'legacy-batch-missing-cost-' + row.id,
+        row.product_id,
+        'BATCH_MISSING_COST_BASIS',
+        Number(row.qty || 0),
+        0,
+        'التشغيلة ' + row.id + ' لا تحتوي على تكلفة موجبة موثوقة.',
+        now
+      );
+    }
   }
 
   private backfillLegacyPriceTiers(): void {
@@ -591,6 +807,16 @@ export class SchemaManager {
       CREATE INDEX IF NOT EXISTS idx_audit_logs_ts ON security_audit_logs(timestamp DESC);
       CREATE INDEX IF NOT EXISTS idx_equity_drawings_partner ON equity_drawings(partner_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_product_batches_product ON product_batches(product_id, expiry_date ASC);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_cost_layers_source
+        ON inventory_cost_layers(source_type, source_id, product_id);
+      CREATE INDEX IF NOT EXISTS idx_inventory_cost_layers_product_sequence
+        ON inventory_cost_layers(product_id, received_at ASC, sequence_no ASC);
+      CREATE INDEX IF NOT EXISTS idx_inventory_cost_allocations_invoice_item
+        ON inventory_cost_allocations(invoice_item_id);
+      CREATE INDEX IF NOT EXISTS idx_inventory_batch_issue_allocations_invoice_item
+        ON inventory_batch_issue_allocations(invoice_item_id);
+      CREATE INDEX IF NOT EXISTS idx_inventory_cost_migration_issues_status
+        ON inventory_cost_migration_issues(status, product_id);
       CREATE INDEX IF NOT EXISTS idx_invoice_returns_invoice ON invoice_returns(invoice_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_purchase_returns_po ON purchase_returns(purchase_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_recurring_expenses_due ON recurring_expenses(next_due_date ASC);
