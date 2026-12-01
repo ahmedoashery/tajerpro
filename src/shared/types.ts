@@ -529,6 +529,7 @@ export type ReportSubTab =
   | 'product_profit'
   | 'slow_moving'
   | 'inventory_health'
+  | 'item_inquiry'
   | 'custom_report'
   | 'scheduled_reports'
   | 'financial_summary';
