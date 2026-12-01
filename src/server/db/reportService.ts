@@ -183,9 +183,14 @@ export class ReportService {
           : grossActiveSum > 0
             ? roundMoney(inv.grandTotal * (activeGrossLine / grossActiveSum))
             : 0;
+        const storedLineCost = Number(
+          item.lineCostAtSale ?? (item.unitCostAtSale * item.quantity)
+        );
         const itemCost = isLast
           ? roundMoney(inv.totalCostAtSale - allocatedCostSum)
-          : roundMoney(item.unitCostAtSale * activeQty);
+          : item.quantity > 0
+            ? roundMoney(storedLineCost * (activeQty / item.quantity))
+            : 0;
         allocatedRevSum = roundMoney(allocatedRevSum + itemRev);
         allocatedCostSum = roundMoney(allocatedCostSum + itemCost);
         const itemProfit = roundMoney(itemRev - itemCost);
