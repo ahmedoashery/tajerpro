@@ -16,6 +16,7 @@ import type {
 } from '../../shared/types.ts';
 import { roundMoney, sanitizeText } from '../security/requestValidation.ts';
 import type { BatchAndPromotionRepository } from './batchAndPromotionRepo.ts';
+import { InventoryCostingService } from './inventoryCostingService.ts';
 
 export interface PurchasesRepoDeps {
   getSettings: () => StoreSettings;
@@ -34,10 +35,12 @@ export interface PurchasesRepoDeps {
 export class PurchasesAndStocktakeRepository {
   private readonly db: Database.Database;
   private readonly deps: PurchasesRepoDeps;
+  private readonly costing: InventoryCostingService;
 
   constructor(db: Database.Database, deps: PurchasesRepoDeps) {
     this.db = db;
     this.deps = deps;
+    this.costing = new InventoryCostingService(db);
   }
 
   private mapPurchaseItemRow(it: Record<string, unknown>): PurchaseOrderItem {
@@ -333,8 +336,9 @@ export class PurchasesAndStocktakeRepository {
             item.lineTotal
           );
 
+        let createdBatchId: string | null = null;
         if (item.batchCode || item.expiryDate) {
-          this.deps.batchRepo.createBatch({
+          const batch = this.deps.batchRepo.createBatch({
             productId: item.product.id,
             batchCode: item.batchCode || `LOT-${purchaseNumber.slice(-4)}`,
             expiryDate: item.expiryDate,
@@ -344,7 +348,24 @@ export class PurchasesAndStocktakeRepository {
             purchaseId,
             syncProductStock: false,
           });
+          createdBatchId = batch.id;
         }
+
+        // Every purchase receipt creates an accounting cost layer, whether or not
+        // the product uses physical batch/expiry tracking.
+        this.costing.receiveStock({
+          productId: item.product.id,
+          activityId: item.product.activityId,
+          sourceType: 'purchase_line',
+          sourceId: purchaseId,
+          sourceLineId: item.id,
+          batchId: createdBatchId,
+          quantity: item.quantity,
+          unitCost: item.unitCost,
+          receivedAt: now,
+          actorName,
+          notes: `استلام فاتورة مشتريات ${purchaseNumber}`,
+        });
 
         const nextQty = Number((item.product.stockQty + item.quantity).toFixed(3));
         const nextSale = item.newSalePrice ?? item.product.currentSalePrice;
