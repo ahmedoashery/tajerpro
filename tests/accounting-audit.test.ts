@@ -1640,7 +1640,81 @@ describe('TajirPro Comprehensive Financial, Inventory & Shift Accounting Audit',
       });
     }, /تم بيعه بالفعل|أقل من الصفر/);
   });
+
+  it('22. Supplier return must not substitute another purchase batch when FEFO and FIFO issue different stock', () => {
+    const { product } = db.createProduct({
+      name: 'صنف اختبار اختلاف التشغيلة بين FEFO وFIFO',
+      category: 'مواد غذائية',
+      unit: 'قطعة',
+      currentCostPrice: 10,
+      currentSalePrice: 30,
+      stockQty: 0,
+      minStockAlert: 1,
+      actorName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+    });
+    const supplier = db.addSupplier({
+      name: 'مورد اختبار تتبع التشغيلات',
+      phone: '01000000000',
+      category: 'مواد غذائية',
+      openingBalance: 0,
+    });
+
+    const olderReceipt = db.createPurchaseOrder({
+      supplierId: supplier.id,
+      paidAmount: 0,
+      paymentSource: 'credit',
+      actorName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+      items: [{
+        productId: product.id,
+        quantity: 10,
+        unitCost: 10,
+        batchCode: 'LOT-FIFO-OLD',
+        expiryDate: '2027-12-31',
+      }],
+    });
+    const earlierExpiryReceipt = db.createPurchaseOrder({
+      supplierId: supplier.id,
+      paidAmount: 0,
+      paymentSource: 'credit',
+      actorName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+      items: [{
+        productId: product.id,
+        quantity: 10,
+        unitCost: 20,
+        batchCode: 'LOT-FEFO-EARLY',
+        expiryDate: '2027-01-01',
+      }],
+    });
+
+    // FEFO physically issues the earlier-expiring second receipt, while FIFO
+    // accounting consumes the first receipt's cost layer.
+    db.createSaleInvoice({
+      items: [{ productId: product.id, quantity: 10 }],
+      paymentMethod: 'cash',
+      cashierName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+    });
+
+    assert.equal(db.getProductById(product.id)!.stockQty, 10);
+    assert.throws(() => {
+      db.createPurchaseReturn({
+        purchaseId: earlierExpiryReceipt.purchase.id,
+        items: [{ purchaseItemId: earlierExpiryReceipt.purchase.items[0].id, quantity: 1 }],
+        actorName: 'مدقق الاختبار',
+        terminalName: 'اختبار-1',
+      });
+    }, /تشغيلات فاتورة الشراء/);
+
+    // The failed return is atomic: stock, purchase-return quantity and source cost
+    // layer must all remain unchanged.
+    assert.equal(db.getProductById(product.id)!.stockQty, 10);
+    const purchaseAfter = db.getPurchaseOrders().find((p) => p.id === earlierExpiryReceipt.purchase.id)!;
+    assert.equal(purchaseAfter.items[0].returnedQuantity, 0);
+    assert.equal(purchaseAfter.returns.length, 0);
+    assert.ok(olderReceipt.purchase.id);
+  });
+
 });
-
-
-
