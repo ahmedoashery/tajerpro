@@ -2349,6 +2349,7 @@ export class StoreDatabase {
           quantity: qty,
           returnedQuantity: 0,
           unitCostAtSale: costConsumption.unitCost,
+          lineCostAtSale: lineCost,
           unitSalePrice: resolvedUnitPrice,
           priceTier: resolvedTier,
           discountAmount: cappedDisc,
@@ -2637,8 +2638,8 @@ export class StoreDatabase {
         );
 
       const insItem = this.db.prepare(
-        `INSERT INTO invoice_items (id, invoice_id, product_id, product_name, activity_id, unit, quantity, returned_quantity, unit_cost_at_sale, unit_sale_price, price_tier, discount_amount, line_total, line_profit)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO invoice_items (id, invoice_id, product_id, product_name, activity_id, unit, quantity, returned_quantity, unit_cost_at_sale, line_cost_at_sale, unit_sale_price, price_tier, discount_amount, line_total, line_profit)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const item of resolvedItems) {
         insItem.run(
@@ -2650,6 +2651,7 @@ export class StoreDatabase {
           item.unit,
           item.quantity,
           item.unitCostAtSale,
+          item.lineCostAtSale ?? roundMoney(item.unitCostAtSale * item.quantity),
           item.unitSalePrice,
           item.priceTier || 'retail',
           item.discountAmount,
@@ -3063,6 +3065,7 @@ export class StoreDatabase {
           quantity: qty,
           returnedQuantity: 0,
           unitCostAtSale,
+          lineCostAtSale: lineCost,
           unitSalePrice: resolvedUnitPrice,
           priceTier: resolvedTier,
           discountAmount: cappedDisc,
@@ -3345,8 +3348,8 @@ export class StoreDatabase {
         );
 
       const insItem = this.db.prepare(
-        `INSERT INTO invoice_items (id, invoice_id, product_id, product_name, activity_id, unit, quantity, returned_quantity, unit_cost_at_sale, unit_sale_price, price_tier, discount_amount, line_total, line_profit)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO invoice_items (id, invoice_id, product_id, product_name, activity_id, unit, quantity, returned_quantity, unit_cost_at_sale, line_cost_at_sale, unit_sale_price, price_tier, discount_amount, line_total, line_profit)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const item of resolvedItems) {
         insItem.run(
@@ -3358,6 +3361,7 @@ export class StoreDatabase {
           item.unit,
           item.quantity,
           item.unitCostAtSale,
+          item.lineCostAtSale ?? roundMoney(item.unitCostAtSale * item.quantity),
           item.unitSalePrice,
           item.priceTier || 'retail',
           item.discountAmount,
@@ -3783,6 +3787,7 @@ export class StoreDatabase {
         quantity: Number(r.quantity),
         returnedQuantity: Number(r.returned_quantity || 0),
         unitCostAtSale: Number(r.unit_cost_at_sale),
+        lineCostAtSale: Number(r.line_cost_at_sale || (Number(r.unit_cost_at_sale) * Number(r.quantity))),
         unitSalePrice: Number(r.unit_sale_price),
         priceTier: (String(r.price_tier || 'retail') as PriceTier),
         discountAmount: Number(r.discount_amount),
