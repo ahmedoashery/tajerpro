@@ -606,6 +606,7 @@ export class SchemaManager {
     this.safeAlter(`ALTER TABLE products ADD COLUMN wholesale_price REAL NOT NULL DEFAULT 0`);
     this.safeAlter(`ALTER TABLE invoice_items ADD COLUMN price_tier TEXT NOT NULL DEFAULT 'retail'`);
     this.safeAlter(`ALTER TABLE invoice_items ADD COLUMN returned_quantity REAL NOT NULL DEFAULT 0`);
+    this.safeAlter(`ALTER TABLE invoice_items ADD COLUMN line_cost_at_sale REAL NOT NULL DEFAULT 0`);
     this.safeAlter(`ALTER TABLE invoices ADD COLUMN returned_total REAL NOT NULL DEFAULT 0`);
     this.safeAlter(`ALTER TABLE invoices ADD COLUMN due_date TEXT`);
     this.safeAlter(`ALTER TABLE invoices ADD COLUMN loyalty_points_earned REAL NOT NULL DEFAULT 0`);
