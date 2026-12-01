@@ -79,7 +79,7 @@ export class InventoryCostingService {
     this.db.prepare(`
       INSERT OR IGNORE INTO activity_inventory_policies
         (activity_id, valuation_method, default_issue_policy, locked_at, policy_version, created_at, updated_at)
-      VALUES (?, 'FIFO', 'FIFO', NULL, 1, ?, ?)
+      VALUES (?, 'FIFO', 'FEFO', NULL, 1, ?, ?)
     `).run(activityId, now, now);
 
     const row = this.db.prepare(
