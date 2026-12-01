@@ -2,31 +2,35 @@ import type Database from 'better-sqlite3';
 import type {
   Customer,
   DataImportSummary,
-  EquityDrawing,
-  EquityPartner,
   ExpenseCategory,
-  Invoice,
-  PaymentTransaction,
   PriceTier,
   Product,
-  ProductBatch,
   ProductImportOptions,
-  ProductPriceHistory,
-  PurchaseOrder,
-  SavedCustomReportPreset,
-  SecurityAuditLog,
   StockMovement,
   StoreActivityId,
   StoreExpense,
-  StorePromotion,
   StoreSettings,
   Supplier,
   TreasuryAccount,
 } from '../../shared/types.ts';
+import {
+  type BackupValidationReport,
+  type BackupV2Payload,
+  type EncryptedBackupEnvelope,
+  type ExportBackupOptions,
+  type RestoreBackupOptions,
+  type RestoreBackupResult,
+  BackupValidationError,
+  executeAtomicFullRestore,
+  executeAtomicFullRestoreAsync,
+  exportFullBackup,
+  exportFullBackupAsync,
+  validateAndPrepareBackup,
+  validateAndPrepareBackupAsync,
+} from './backupService.ts';
 
 export interface DataExchangeDeps {
   getSettings: () => StoreSettings;
-  updateStoreSettings: (patch: Record<string, unknown>) => StoreSettings;
   getAllProducts: () => Product[];
   createProduct: (input: Record<string, unknown>) => { product: Product; movement: StockMovement };
   updateProductPriceOrInfo: (productId: string, patch: Record<string, unknown>) => unknown;
@@ -56,18 +60,9 @@ export interface DataExchangeDeps {
     actorName: string;
     notes?: string;
   }) => StoreExpense;
-  getBatches: () => ProductBatch[];
-  getPromotions: () => StorePromotion[];
-  getPriceHistory: () => ProductPriceHistory[];
-  getInvoices: () => Invoice[];
-  getPurchaseOrders: () => PurchaseOrder[];
-  getExpenses: () => StoreExpense[];
-  getTransactions: () => PaymentTransaction[];
-  getMovements: (limit?: number) => StockMovement[];
-  getEquityPartners: () => EquityPartner[];
-  getEquityDrawings: () => EquityDrawing[];
-  getCustomReportPresets: () => SavedCustomReportPreset[];
-  getAuditLogs: (limit?: number) => SecurityAuditLog[];
+  getBackupBaseDir: () => string;
+  verifyLedgerChainIntact: () => boolean;
+  onAfterRestoreCommit: () => void;
   logAudit: (input: {
     actorUserId: string;
     actorName: string;
@@ -100,32 +95,59 @@ function parseTierLabel(val: unknown): Exclude<PriceTier, 'custom'> | undefined 
 export class DataExchangeRepository {
   private readonly db: Database.Database;
   private readonly deps: DataExchangeDeps;
+  private restoreInProgress = false;
 
   constructor(db: Database.Database, deps: DataExchangeDeps) {
     this.db = db;
     this.deps = deps;
   }
 
-  public exportBackupJson() {
-    return {
-      exportedAt: new Date().toISOString(),
-      settings: this.deps.getSettings(),
-      products: this.db.prepare('SELECT * FROM products').all(),
-      batches: this.deps.getBatches(),
-      promotions: this.deps.getPromotions(),
-      priceHistory: this.deps.getPriceHistory(),
-      invoices: this.deps.getInvoices(),
-      purchases: this.deps.getPurchaseOrders(),
-      expenses: this.deps.getExpenses(),
-      customers: this.deps.getCustomers(),
-      suppliers: this.deps.getSuppliers(),
-      transactions: this.deps.getTransactions(),
-      movements: this.deps.getMovements(200),
-      equityPartners: this.deps.getEquityPartners(),
-      equityDrawings: this.deps.getEquityDrawings(),
-      customReportPresets: this.deps.getCustomReportPresets(),
-      auditLogs: this.deps.getAuditLogs(100),
-    };
+  public exportBackupJson(
+    options: ExportBackupOptions,
+    actor: { id: string; name: string }
+  ): BackupV2Payload | EncryptedBackupEnvelope {
+    return exportFullBackup(this.db, options, actor, {
+      ledgerChainIntact: this.deps.verifyLedgerChainIntact(),
+    });
+  }
+
+  public async exportBackupJsonAsync(
+    options: ExportBackupOptions,
+    actor: { id: string; name: string }
+  ): Promise<BackupV2Payload | EncryptedBackupEnvelope> {
+    return exportFullBackupAsync(this.db, options, actor, {
+      ledgerChainIntact: this.deps.verifyLedgerChainIntact(),
+    });
+  }
+
+  public validateBackupJson(
+    rawInput: unknown,
+    options: { password?: string; recomputeLedgerChainOnCrossMachine?: boolean } = {}
+  ): BackupValidationReport {
+    try {
+      const prepared = validateAndPrepareBackup(rawInput, options);
+      return prepared.report;
+    } catch (err) {
+      if (err instanceof BackupValidationError) {
+        return err.report;
+      }
+      throw err;
+    }
+  }
+
+  public async validateBackupJsonAsync(
+    rawInput: unknown,
+    options: { password?: string; recomputeLedgerChainOnCrossMachine?: boolean } = {}
+  ): Promise<BackupValidationReport> {
+    try {
+      const prepared = await validateAndPrepareBackupAsync(rawInput, options);
+      return prepared.report;
+    } catch (err) {
+      if (err instanceof BackupValidationError) {
+        return err.report;
+      }
+      throw err;
+    }
   }
 
   public importProductsBatch(
@@ -578,66 +600,74 @@ export class DataExchangeRepository {
   }
 
   public restoreBackupJson(
-    backup: Record<string, unknown>,
-    actorName = 'صاحب المحل'
-  ): Record<string, number> {
-    if (!backup || typeof backup !== 'object') {
-      throw new Error('ملف النسخة الاحتياطية غير صالح.');
+    rawInput: unknown,
+    options: Omit<RestoreBackupOptions, 'backupBaseDir'> = {}
+  ): RestoreBackupResult {
+    if (this.restoreInProgress) {
+      throw new Error('عملية استعادة أخرى قيد التنفيذ حالياً. يرجى الانتظار حتى اكتمالها.');
     }
-    const counts = { products: 0, customers: 0, suppliers: 0, expenses: 0 };
-    if (backup.settings && typeof backup.settings === 'object') {
-      const s = backup.settings as Record<string, unknown>;
-      this.deps.updateStoreSettings({
-        storeName: typeof s.storeName === 'string' ? s.storeName : undefined,
-        phone: typeof s.phone === 'string' ? s.phone : undefined,
-        address: typeof s.address === 'string' ? s.address : undefined,
-        taxNumber: typeof s.taxNumber === 'string' ? s.taxNumber : undefined,
-        receiptFooter: typeof s.receiptFooter === 'string' ? s.receiptFooter : undefined,
-        vatPercent: s.vatPercent !== undefined ? Number(s.vatPercent) : undefined,
-        allowNegativeStock:
-          s.allowNegativeStock !== undefined ? Boolean(s.allowNegativeStock) : undefined,
-        autoPrintAfterSale:
-          s.autoPrintAfterSale !== undefined ? Boolean(s.autoPrintAfterSale) : undefined,
-      });
+    this.restoreInProgress = true;
+    try {
+      return executeAtomicFullRestore(
+        this.db,
+        rawInput,
+        {
+          ...options,
+          backupBaseDir: this.deps.getBackupBaseDir(),
+        },
+        {
+          onBeforeWriteArchive: () =>
+            exportFullBackup(
+              this.db,
+              { mode: 'unencrypted', confirmUnencrypted: true },
+              {
+                id: options.actorUserId || 'system',
+                name: options.actorName || 'مالك المحل',
+              },
+              { ledgerChainIntact: this.deps.verifyLedgerChainIntact() }
+            ) as BackupV2Payload,
+          onAfterCommit: () => this.deps.onAfterRestoreCommit(),
+          logFailureInDb: (entry) => this.deps.logAudit(entry),
+        }
+      );
+    } finally {
+      this.restoreInProgress = false;
     }
-    if (Array.isArray(backup.suppliers)) {
-      const res = this.importSuppliersBatch(backup.suppliers as Array<Record<string, unknown>>);
-      counts.suppliers = res.inserted + res.updated;
+  }
+
+  public async restoreBackupJsonAsync(
+    rawInput: unknown,
+    options: Omit<RestoreBackupOptions, 'backupBaseDir'> = {}
+  ): Promise<RestoreBackupResult> {
+    if (this.restoreInProgress) {
+      throw new Error('عملية استعادة أخرى قيد التنفيذ حالياً. يرجى الانتظار حتى اكتمالها.');
     }
-    if (Array.isArray(backup.customers)) {
-      const res = this.importCustomersBatch(backup.customers as Array<Record<string, unknown>>);
-      counts.customers = res.inserted + res.updated;
+    this.restoreInProgress = true;
+    try {
+      return await executeAtomicFullRestoreAsync(
+        this.db,
+        rawInput,
+        {
+          ...options,
+          backupBaseDir: this.deps.getBackupBaseDir(),
+        },
+        {
+          onBeforeWriteArchive: () =>
+            exportFullBackup(
+              this.db,
+              { mode: 'unencrypted', confirmUnencrypted: true },
+              {
+                id: options.actorUserId || 'system',
+                name: options.actorName || 'مالك المحل',
+              },
+              { ledgerChainIntact: this.deps.verifyLedgerChainIntact() }
+            ) as BackupV2Payload,
+          onAfterCommit: () => this.deps.onAfterRestoreCommit(),
+          logFailureInDb: (entry) => this.deps.logAudit(entry),
+        }
+      );
+    } finally {
+      this.restoreInProgress = false;
     }
-    if (Array.isArray(backup.products)) {
-      const mapped = (backup.products as Array<Record<string, unknown>>).map((p) => ({
-        id: p.id,
-        sku: p.sku,
-        barcode: p.barcode,
-        name: p.name,
-        category: p.category,
-        unit: p.unit,
-        attributeValue: p.attribute_value ?? p.attributeValue,
-        activityId: p.activity_id ?? p.activityId,
-        currentCostPrice: p.current_cost_price ?? p.currentCostPrice,
-        currentSalePrice: p.current_sale_price ?? p.currentSalePrice,
-        halfWholesalePrice: p.half_wholesale_price ?? p.halfWholesalePrice,
-        wholesalePrice: p.wholesale_price ?? p.wholesalePrice,
-        stockQty: p.stock_qty ?? p.stockQty,
-        minStockAlert: p.min_stock_alert ?? p.minStockAlert,
-        maxStockLimit: p.max_stock_limit ?? p.maxStockLimit,
-        supplierId: p.supplier_id ?? p.supplierId,
-      }));
-      const res = this.importProductsBatch(mapped, actorName);
-      counts.products = res.inserted + res.updated;
-    }
-    this.deps.logAudit({
-      actorUserId: 'usr-owner',
-      actorName,
-      action: 'استعادة بيانات من نسخة احتياطية JSON',
-      category: 'data',
-      target: 'database',
-      details: JSON.stringify(counts),
-    });
-    return counts;
   }
 }

@@ -1,7 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import type express from 'express';
 import type { PermissionKey, UserRole } from '../../shared/types.ts';
+import {
+  appendDurableRestoreAudit,
+  BackupArchiveError,
+  BackupValidationError,
+} from '../db/backupService.ts';
+
+const gzipAsync = promisify(zlib.gzip);
 import {
   listExternalMysqlDatabases,
   provisionExternalMysqlSchema,
@@ -13,6 +22,132 @@ import type { RealtimeHub } from '../realtime/wsHub.ts';
 import type { RouteAuthContext } from '../security/authContext.ts';
 import { SlidingWindowRateLimiter } from '../security/rateLimiter.ts';
 import { buildZipBuffer, collectDirectoryZipEntries } from '../utils/zipBuilder.ts';
+
+const MAX_BACKUP_BODY_BYTES = 100 * 1024 * 1024;
+
+function readCappedRequestBuffer(
+  req: express.Request,
+  maxBytes: number,
+  callback: (err: unknown, buf?: Buffer) => void
+): void {
+  const contentLenHeader = req.header('content-length');
+  if (contentLenHeader) {
+    const declaredLen = Number(contentLenHeader);
+    if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+      req.resume();
+      callback(
+        Object.assign(new Error('حجم النسخة الاحتياطية يتجاوز الحد الأقصى المسموح (100 ميجابايت).'), {
+          status: 413,
+        })
+      );
+      return;
+    }
+  }
+
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  let settled = false;
+
+  const finish = (err: unknown, buf?: Buffer) => {
+    if (settled) return;
+    settled = true;
+    callback(err, buf);
+  };
+
+  req.on('data', (chunk: Buffer) => {
+    if (settled) return;
+    totalBytes += chunk.length;
+    if (totalBytes > maxBytes) {
+      req.pause();
+      finish(
+        Object.assign(new Error('حجم النسخة الاحتياطية يتجاوز الحد الأقصى المسموح (100 ميجابايت).'), {
+          status: 413,
+        })
+      );
+      return;
+    }
+    chunks.push(chunk);
+  });
+
+  req.on('end', () => {
+    finish(null, Buffer.concat(chunks));
+  });
+
+  req.on('aborted', () => {
+    finish(Object.assign(new Error('تم إلغاء رفع ملف النسخة الاحتياطية.'), { status: 400 }));
+  });
+
+  req.on('error', (err) => {
+    finish(Object.assign(err, { status: 400 }));
+  });
+}
+
+function largeBackupBodyParser(
+  req: express.Request,
+  _res: express.Response,
+  next: express.NextFunction
+): void {
+  readCappedRequestBuffer(req, MAX_BACKUP_BODY_BYTES, (readErr, rawBuf) => {
+    if (readErr) {
+      next(readErr);
+      return;
+    }
+    if (!rawBuf || rawBuf.length === 0) {
+      req.body = {};
+      next();
+      return;
+    }
+
+    const contentEncoding = String(req.header('content-encoding') || '').trim().toLowerCase();
+    const contentType = String(req.header('content-type') || '').trim().toLowerCase();
+    const hasGzipMagic = rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b;
+    const isGzip =
+      contentEncoding === 'gzip' || contentType.includes('application/gzip') || hasGzipMagic;
+
+    const parseJsonBuffer = (jsonBuf: Buffer) => {
+      const text = jsonBuf.toString('utf8').trim();
+      if (!text) {
+        req.body = {};
+        next();
+        return;
+      }
+      try {
+        req.body = JSON.parse(text);
+        next();
+      } catch {
+        next(
+          Object.assign(new SyntaxError('صيغة JSON في ملف النسخة الاحتياطية غير صالحة.'), {
+            status: 400,
+          })
+        );
+      }
+    };
+
+    if (isGzip) {
+      zlib.gunzip(rawBuf, { maxOutputLength: MAX_BACKUP_BODY_BYTES }, (zipErr, unzipped) => {
+        if (zipErr) {
+          const errCode = (zipErr as NodeJS.ErrnoException).code;
+          const status = errCode === 'ERR_BUFFER_TOO_LARGE' ? 413 : 400;
+          const msg =
+            status === 413
+              ? 'حجم النسخة الاحتياطية بعد فك الضغط يتجاوز الحد الأقصى المسموح (100 ميجابايت).'
+              : 'ملف النسخة الاحتياطية المضغوط (gzip) تالف أو غير صالح.';
+          next(Object.assign(new Error(msg), { status }));
+          return;
+        }
+        parseJsonBuffer(unzipped);
+      });
+      return;
+    }
+
+    if (contentEncoding && contentEncoding !== 'identity') {
+      next(Object.assign(new Error('ترميز المحتوى (Content-Encoding) غير مدعوم.'), { status: 415 }));
+      return;
+    }
+
+    parseJsonBuffer(rawBuf);
+  });
+}
 
 function sanitizeImportRows(raw: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(raw)) return [];
@@ -562,25 +697,354 @@ export function registerSecurityAndDataRoutes(
   });
 
   app.get('/api/database/export-backup', (req, res) => {
-    if (!auth.checkActorPerm(req, res, 'manage_data_xlsx')) return;
-    res.json(storeDb.exportBackupJson());
-  });
-
-  app.post('/api/database/restore-json', (req, res) => {
-    try {
-      if (!auth.checkActorPerm(req, res, 'manage_data_xlsx')) return;
-      const actor = auth.getActorContext(req);
-      const restoredCounts = storeDb.restoreBackupJson(req.body || {}, actor?.name || 'صاحب المحل');
-      wsHub.broadcast({ type: 'state:refresh', reason: 'تمت استعادة البيانات من نسخة احتياطية JSON' });
-      res.json({
-        ok: true,
-        restoredCounts,
-        snapshot: storeDb.getBootstrapSnapshot(wsHub.getClientCount(), auth.resolveActor(req)),
+    if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
+    const actor = auth.getActorContext(req);
+    if (!actor || actor.role !== 'owner') {
+      res.status(403).json({
+        error: 'تصدير النسخة الاحتياطية الكاملة متاح لحساب مالك المحل فقط.',
       });
+      return;
+    }
+
+    const explicitUnencrypted =
+      String(req.query.unencrypted || '').toLowerCase() === 'true' ||
+      String(req.query.mode || '').toLowerCase() === 'unencrypted';
+
+    if (!explicitUnencrypted) {
+      const msg =
+        'يجب اختيار وضع التصدير صراحة: استخدم POST /api/database/export-backup للتصدير المشفر بكلمة مرور، أو مرر ?unencrypted=true لتأكيد تصدير نسخة غير مشفرة.';
+      storeDb.logAudit({
+        actorUserId: actor.id,
+        actorName: actor.name,
+        action: 'رفض تصدير نسخة احتياطية دون تأكيد وضع التشفير',
+        category: 'security',
+        target: 'database',
+        details: msg,
+      });
+      const auditWrite = appendDurableRestoreAudit(storeDb.getBackupBaseDir(), {
+        timestamp: new Date().toISOString(),
+        outcome: 'export_rejected',
+        actorUserId: actor.id,
+        actorName: actor.name,
+        code: 'BACKUP_EXPORT_MODE_REQUIRED',
+        details: msg,
+      });
+      if (!auditWrite.ok) {
+        res.setHeader('X-External-Audit-Warning', 'EXTERNAL_AUDIT_APPEND_FAILED');
+      }
+      res.status(400).json({ error: msg, code: 'BACKUP_EXPORT_MODE_REQUIRED' });
+      return;
+    }
+
+    try {
+      const backup = storeDb.exportBackupJson(
+        { mode: 'unencrypted', confirmUnencrypted: true },
+        { id: actor.id, name: actor.name }
+      );
+      storeDb.logAudit({
+        actorUserId: actor.id,
+        actorName: actor.name,
+        action: 'تصدير نسخة احتياطية كاملة v2 (غير مشفرة بتأكيد صريح)',
+        category: 'data',
+        target: 'database',
+        details: JSON.stringify({ encrypted: false, via: 'GET' }),
+      });
+      const auditWrite = appendDurableRestoreAudit(storeDb.getBackupBaseDir(), {
+        timestamp: new Date().toISOString(),
+        outcome: 'export_success',
+        actorUserId: actor.id,
+        actorName: actor.name,
+        formatVersion: backup.formatVersion,
+        encrypted: false,
+        details: 'Exported unencrypted v2 backup with explicit confirmation via GET.',
+      });
+      if (!auditWrite.ok) {
+        res.setHeader('X-External-Audit-Warning', 'EXTERNAL_AUDIT_APPEND_FAILED');
+      }
+      res.setHeader(
+        'X-Backup-Security-Warning',
+        'UNENCRYPTED_BACKUP_CONTAINS_SENSITIVE_DATA_AND_PIN_HASHES'
+      );
+      res.json(backup);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'فشل استعادة النسخة الاحتياطية' });
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'فشل تصدير النسخة الاحتياطية',
+      });
     }
   });
+
+  app.post('/api/database/export-backup', async (req, res) => {
+    if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
+    const actor = auth.getActorContext(req);
+    if (!actor || actor.role !== 'owner') {
+      res.status(403).json({
+        error: 'تصدير النسخة الاحتياطية الكاملة متاح لحساب مالك المحل فقط.',
+      });
+      return;
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const mode = body.mode === 'encrypted' || body.mode === 'unencrypted' ? body.mode : undefined;
+    const password = typeof body.password === 'string' ? body.password : undefined;
+    const confirmUnencrypted = body.confirmUnencrypted === true;
+    const compress = body.compress === true;
+    const rawGzip = body.rawGzip === true;
+
+    try {
+      if (!mode) {
+        throw new Error('يرجى تحديد وضع التصدير: مشفر (encrypted) أو غير مشفر (unencrypted).');
+      }
+      const backup = await storeDb.exportBackupJsonAsync(
+        { mode, password, confirmUnencrypted },
+        { id: actor.id, name: actor.name }
+      );
+      storeDb.logAudit({
+        actorUserId: actor.id,
+        actorName: actor.name,
+        action:
+          mode === 'encrypted'
+            ? 'تصدير نسخة احتياطية كاملة v2 مشفرة (AES-256-GCM)'
+            : 'تصدير نسخة احتياطية كاملة v2 (غير مشفرة بتأكيد صريح)',
+        category: 'data',
+        target: 'database',
+        details: JSON.stringify({ encrypted: mode === 'encrypted', compressed: compress || rawGzip }),
+      });
+      const auditWrite = appendDurableRestoreAudit(storeDb.getBackupBaseDir(), {
+        timestamp: new Date().toISOString(),
+        outcome: 'export_success',
+        actorUserId: actor.id,
+        actorName: actor.name,
+        formatVersion: backup.formatVersion,
+        encrypted: mode === 'encrypted',
+        details: `Exported ${mode} v2 backup via POST.`,
+      });
+      if (!auditWrite.ok) {
+        res.setHeader('X-External-Audit-Warning', 'EXTERNAL_AUDIT_APPEND_FAILED');
+      }
+
+      if (mode === 'unencrypted') {
+        res.setHeader(
+          'X-Backup-Security-Warning',
+          'UNENCRYPTED_BACKUP_CONTAINS_SENSITIVE_DATA_AND_PIN_HASHES'
+        );
+      }
+
+      if (rawGzip) {
+        const gz = await gzipAsync(Buffer.from(JSON.stringify(backup), 'utf8'));
+        res.setHeader('Content-Type', 'application/gzip');
+        res.setHeader('Content-Disposition', 'attachment; filename="tajirpro-backup-v2.json.gz"');
+        res.setHeader('Content-Length', String(gz.length));
+        res.send(gz);
+        return;
+      }
+
+      if (compress) {
+        const gz = await gzipAsync(Buffer.from(JSON.stringify(backup), 'utf8'));
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Content-Length', String(gz.length));
+        res.send(gz);
+        return;
+      }
+
+      res.json(backup);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'فشل تصدير النسخة الاحتياطية';
+      storeDb.logAudit({
+        actorUserId: actor.id,
+        actorName: actor.name,
+        action: 'فشل أو رفض تصدير نسخة احتياطية',
+        category: 'security',
+        target: 'database',
+        details: msg,
+      });
+      const auditWrite = appendDurableRestoreAudit(storeDb.getBackupBaseDir(), {
+        timestamp: new Date().toISOString(),
+        outcome: 'export_rejected',
+        actorUserId: actor.id,
+        actorName: actor.name,
+        code: 'BACKUP_EXPORT_REJECTED',
+        details: msg,
+      });
+      if (!auditWrite.ok) {
+        res.setHeader('X-External-Audit-Warning', 'EXTERNAL_AUDIT_APPEND_FAILED');
+      }
+      res.status(400).json({ error: msg, code: 'BACKUP_EXPORT_REJECTED' });
+    }
+  });
+
+  // Authenticate and verify owner role BEFORE buffering/gunzipping/parsing 100 MB backup payloads
+  const requireOwnerAuthForBackup: express.RequestHandler = (req, res, next) => {
+    if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
+    const actor = auth.getActorContext(req);
+    if (!actor || actor.role !== 'owner') {
+      res.status(403).json({
+        error: req.path.includes('validate-backup')
+          ? 'فحص صحة النسخة الاحتياطية متاح لحساب مالك المحل فقط.'
+          : 'استعادة النسخة الاحتياطية الكاملة متاحة لحساب مالك المحل فقط.',
+      });
+      return;
+    }
+    res.locals.backupActor = actor;
+    next();
+  };
+
+  app.post(
+    '/api/database/validate-backup',
+    requireOwnerAuthForBackup,
+    largeBackupBodyParser,
+    async (req, res) => {
+      const isWrapper = Boolean(
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body) && 'backup' in req.body
+      );
+      const backupPayload = isWrapper ? (req.body as Record<string, unknown>).backup : req.body;
+      const password =
+        isWrapper && typeof req.body.password === 'string'
+          ? req.body.password
+          : req.header('x-backup-password') || undefined;
+      const recomputeLedgerChainOnCrossMachine = isWrapper
+        ? req.body.recomputeLedgerChainOnCrossMachine === true
+        : String(req.header('x-recompute-ledger-chain') || '').toLowerCase() === 'true';
+
+      try {
+        const report = await storeDb.validateBackupJsonAsync(backupPayload, {
+          password,
+          recomputeLedgerChainOnCrossMachine,
+        });
+        res.status(report.valid ? 200 : 400).json(report);
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'فشل التحقق من النسخة الاحتياطية',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/database/restore-json',
+    requireOwnerAuthForBackup,
+    largeBackupBodyParser,
+    async (req, res) => {
+      const actor =
+        (res.locals.backupActor as { id: string; name: string; role: UserRole } | undefined) ||
+        auth.getActorContext(req);
+      if (!actor || actor.role !== 'owner') {
+        res.status(403).json({
+          error: 'استعادة النسخة الاحتياطية الكاملة متاحة لحساب مالك المحل فقط.',
+        });
+        return;
+      }
+
+      const isWrapper = Boolean(
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body) && 'backup' in req.body
+      );
+      const backupPayload = isWrapper ? (req.body as Record<string, unknown>).backup : req.body;
+      const password =
+        isWrapper && typeof req.body.password === 'string'
+          ? req.body.password
+          : req.header('x-backup-password') || undefined;
+      const recomputeLedgerChainOnCrossMachine = isWrapper
+        ? req.body.recomputeLedgerChainOnCrossMachine === true
+        : String(req.header('x-recompute-ledger-chain') || '').toLowerCase() === 'true';
+
+      const rawConfirm = String(
+        (isWrapper ? (req.body as Record<string, unknown>).confirmPhrase : undefined) ??
+          req.header('x-restore-confirm') ??
+          ''
+      )
+        .trim()
+        .toUpperCase();
+      const validConfirmPhrase = ['RESTORE', 'استعادة', 'تأكيد'].includes(rawConfirm);
+      const hasValidPinOverride = Boolean(req.header('x-admin-pin')) && auth.hasValidAdminPin(req);
+
+      if (!hasValidPinOverride && !validConfirmPhrase) {
+        const msg =
+          'يرجى تأكيد عملية الاستعادة بكتابة كلمة التأكيد (RESTORE أو استعادة) أو إدخال رمز PIN المالك.';
+        storeDb.logAudit({
+          actorUserId: actor.id,
+          actorName: actor.name,
+          action: 'رفض استعادة نسخة احتياطية لعدم وجود تأكيد أمان إضافي',
+          category: 'security',
+          target: 'database',
+          details: msg,
+        });
+        const auditWrite = appendDurableRestoreAudit(storeDb.getBackupBaseDir(), {
+          timestamp: new Date().toISOString(),
+          outcome: 'rejected',
+          actorUserId: actor.id,
+          actorName: actor.name,
+          code: 'STEP_UP_CONFIRMATION_REQUIRED',
+          details: msg,
+        });
+        if (!auditWrite.ok) {
+          res.setHeader('X-External-Audit-Warning', 'EXTERNAL_AUDIT_APPEND_FAILED');
+        }
+        res.status(400).json({ error: msg, code: 'STEP_UP_CONFIRMATION_REQUIRED' });
+        return;
+      }
+
+      try {
+        const result = await storeDb.restoreBackupJsonAsync(backupPayload, {
+          password,
+          recomputeLedgerChainOnCrossMachine,
+          actorUserId: actor.id,
+          actorName: actor.name,
+        });
+        const currentToken = auth.extractToken(req);
+        if (currentToken) {
+          storeDb.revokeAuthToken(currentToken);
+        }
+        auth.clearSessionCookie(req, res);
+        wsHub.broadcast({
+          type: 'state:refresh',
+          reason: 'تمت استعادة قاعدة البيانات بالكامل من نسخة احتياطية — يلزم تسجيل الدخول مجدداً',
+        });
+        if (!result.externalAuditPersisted) {
+          res.setHeader('X-External-Audit-Warning', 'EXTERNAL_AUDIT_APPEND_FAILED');
+        }
+        res.json({
+          ok: true,
+          requiresFreshLogin: true,
+          authenticated: false,
+          restoreOperationId: result.restoreOperationId,
+          formatVersion: result.formatVersion,
+          schemaVersion: result.schemaVersion,
+          encrypted: result.encrypted,
+          totalRecords: result.totalRecords,
+          tableCounts: result.tableCounts,
+          restoredCounts: result.restoredCounts,
+          preRestoreArchiveFile: result.preRestoreArchiveFile,
+          archiveEncryptedAtRest: result.archiveEncryptedAtRest,
+          externalAuditStatus: result.externalAuditStatus,
+          externalAuditPersisted: result.externalAuditPersisted,
+          ...(result.externalAuditError ? { externalAuditError: result.externalAuditError } : {}),
+          crossMachineResealed: result.crossMachineResealed,
+          chainEvidence: result.chainEvidence,
+          warnings: result.warnings,
+        });
+      } catch (err) {
+        if (err instanceof BackupValidationError) {
+          res.status(400).json({
+            error: err.message,
+            code: err.code,
+            validation: err.report,
+          });
+          return;
+        }
+        if (err instanceof BackupArchiveError) {
+          res.status(500).json({
+            error: err.message,
+            code: err.code,
+          });
+          return;
+        }
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'فشل استعادة النسخة الاحتياطية',
+          code: 'RESTORE_FAILED',
+        });
+      }
+    }
+  );
 
   // XLSX Bulk Data Management Endpoints
   app.post('/api/data/import/products', (req, res) => {

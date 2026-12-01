@@ -56,7 +56,15 @@ function isAllowedCorsOrigin(origin: string, reqHost?: string): boolean {
 export function createStoreApp(options?: { httpServer?: HttpServer | null }): StoreAppContext {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '15mb' }));
+  const largeBackupRoutes = new Set(['/api/database/restore-json', '/api/database/validate-backup']);
+  const generalJsonParser = express.json({ limit: '15mb' });
+  app.use((req, res, next) => {
+    if (largeBackupRoutes.has(req.path)) {
+      next();
+      return;
+    }
+    generalJsonParser(req, res, next);
+  });
   app.use(securityHeadersMiddleware);
 
   // Allow same-origin, localhost, LAN cashiers, and configured origins with credentials support
@@ -76,7 +84,7 @@ export function createStoreApp(options?: { httpServer?: HttpServer | null }): St
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, x-actor-user-id, x-admin-pin'
+      'Content-Type, Authorization, x-actor-user-id, x-admin-pin, x-backup-password, x-restore-confirm, x-recompute-ledger-chain'
     );
     if (req.method === 'OPTIONS') {
       res.sendStatus(204);

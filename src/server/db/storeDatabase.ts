@@ -78,6 +78,16 @@ import {
 } from '../security/licenseEngine.ts';
 import { ACTIVITY_SEED_PRODUCTS, STORE_ACTIVITIES } from './activities.ts';
 import { AlertsAndReorderService } from './alertsAndReorderService.ts';
+import {
+  type BackupValidationReport,
+  type BackupV2Payload,
+  type EncryptedBackupEnvelope,
+  type ExportBackupOptions,
+  type RestoreBackupOptions,
+  type RestoreBackupResult,
+  getBackupBaseDir,
+  writeAtomicProtectedArchiveFile,
+} from './backupService.ts';
 import { BatchAndPromotionRepository } from './batchAndPromotionRepo.ts';
 import { DataExchangeRepository } from './dataExchangeRepo.ts';
 import { EquityRepository } from './equityRepository.ts';
@@ -277,8 +287,6 @@ export class StoreDatabase {
     });
     this.dataExchangeRepo = new DataExchangeRepository(this.db, {
       getSettings: () => this.getSettings(),
-      updateStoreSettings: (patch) =>
-        this.updateStoreSettings(patch as Parameters<StoreDatabase['updateStoreSettings']>[0]),
       getAllProducts: () => this.getAllProducts(),
       createProduct: (input) =>
         this.createProduct(input as Parameters<StoreDatabase['createProduct']>[0]),
@@ -303,18 +311,12 @@ export class StoreDatabase {
         ),
       getTreasuries: () => this.treasuryExpensesRepo.getTreasuries(),
       createExpense: (input) => this.treasuryExpensesRepo.createExpense(input),
-      getBatches: () => this.getBatches(),
-      getPromotions: () => this.getPromotions(),
-      getPriceHistory: () => this.getPriceHistory(),
-      getInvoices: () => this.getInvoices(),
-      getPurchaseOrders: () => this.purchasesRepo.getPurchaseOrders(),
-      getExpenses: () => this.treasuryExpensesRepo.getExpenses(),
-      getTransactions: () => this.getTransactions(),
-      getMovements: (limit) => this.getMovements(limit),
-      getEquityPartners: () => this.getEquityPartners(),
-      getEquityDrawings: () => this.getEquityDrawings(),
-      getCustomReportPresets: () => this.getCustomReportPresets(),
-      getAuditLogs: (limit) => this.getAuditLogs(limit),
+      getBackupBaseDir: () => this.getBackupBaseDir(),
+      verifyLedgerChainIntact: () => this.verifyLedgerIntegrity().chainIntact,
+      onAfterRestoreCommit: () => {
+        this.revokedTokenJtis.clear();
+        this.failedPinAttempts.clear();
+      },
       logAudit: (input) => this.logAudit(input),
     });
     this.reportService = new ReportService({
@@ -5174,8 +5176,36 @@ export class StoreDatabase {
     };
   }
 
-  public exportBackupJson() {
-    return this.dataExchangeRepo.exportBackupJson();
+  public getBackupBaseDir(): string {
+    return getBackupBaseDir(DB_PATH, DATA_DIR);
+  }
+
+  public exportBackupJson(
+    options: ExportBackupOptions,
+    actor: { id: string; name: string }
+  ): BackupV2Payload | EncryptedBackupEnvelope {
+    return this.dataExchangeRepo.exportBackupJson(options, actor);
+  }
+
+  public async exportBackupJsonAsync(
+    options: ExportBackupOptions,
+    actor: { id: string; name: string }
+  ): Promise<BackupV2Payload | EncryptedBackupEnvelope> {
+    return this.dataExchangeRepo.exportBackupJsonAsync(options, actor);
+  }
+
+  public validateBackupJson(
+    rawInput: unknown,
+    options: { password?: string; recomputeLedgerChainOnCrossMachine?: boolean } = {}
+  ): BackupValidationReport {
+    return this.dataExchangeRepo.validateBackupJson(rawInput, options);
+  }
+
+  public async validateBackupJsonAsync(
+    rawInput: unknown,
+    options: { password?: string; recomputeLedgerChainOnCrossMachine?: boolean } = {}
+  ): Promise<BackupValidationReport> {
+    return this.dataExchangeRepo.validateBackupJsonAsync(rawInput, options);
   }
 
   public importProductsBatch(
@@ -5201,8 +5231,18 @@ export class StoreDatabase {
     return this.dataExchangeRepo.importExpensesBatch(rows, actorName);
   }
 
-  public restoreBackupJson(backup: Record<string, unknown>, actorName = 'صاحب المحل'): Record<string, number> {
-    return this.dataExchangeRepo.restoreBackupJson(backup, actorName);
+  public restoreBackupJson(
+    rawInput: unknown,
+    options: Omit<RestoreBackupOptions, 'backupBaseDir'> = {}
+  ): RestoreBackupResult {
+    return this.dataExchangeRepo.restoreBackupJson(rawInput, options);
+  }
+
+  public async restoreBackupJsonAsync(
+    rawInput: unknown,
+    options: Omit<RestoreBackupOptions, 'backupBaseDir'> = {}
+  ): Promise<RestoreBackupResult> {
+    return this.dataExchangeRepo.restoreBackupJsonAsync(rawInput, options);
   }
 
   private ensureMultiActivityDemoInvoices(): void {
@@ -5758,16 +5798,18 @@ export class StoreDatabase {
     let archiveFileName: string | null = null;
     if (input.archiveBeforeReset !== false) {
       try {
-        const snapshotJson = this.exportBackupJson();
-        const archivesDir = path.resolve(DATA_DIR, 'archives');
-        fs.mkdirSync(archivesDir, { recursive: true });
+        const archivePass = process.env.TAJIRPRO_INTERNAL_ARCHIVE_PASSWORD;
+        const useArchiveEnc = typeof archivePass === 'string' && archivePass.length >= 8;
+        const snapshotJson = this.exportBackupJson(
+          useArchiveEnc
+            ? { mode: 'encrypted', password: archivePass }
+            : { mode: 'unencrypted', confirmUnencrypted: true },
+          currentActor || { id: existingOwnerRow?.id || 'system', name: ownerName }
+        );
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-        const candidateName = `tajirpro-archive-${stamp}.json`;
-        const resolved = path.resolve(archivesDir, candidateName);
-        if (resolved.startsWith(archivesDir + path.sep)) {
-          fs.writeFileSync(resolved, JSON.stringify(snapshotJson, null, 2), 'utf8');
-          archiveFileName = candidateName;
-        }
+        const candidateName = `tajirpro-archive-${stamp}-${crypto.randomBytes(3).toString('hex')}.json`;
+        writeAtomicProtectedArchiveFile(this.getBackupBaseDir(), candidateName, snapshotJson);
+        archiveFileName = candidateName;
       } catch {
         archiveFileName = null;
       }
