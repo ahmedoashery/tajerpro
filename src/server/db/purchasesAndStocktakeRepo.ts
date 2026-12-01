@@ -1036,6 +1036,19 @@ export class PurchasesAndStocktakeRepository {
           batchRem = Number((batchRem - take).toFixed(3));
         }
 
+        // A source-linked physical batch must cover the full supplier return.
+        // Legacy purchases with no physical batch records remain supported.
+        const hasSourceBatchRecords = Boolean(sourceBatchRow?.batch_id) || Boolean(
+          this.db.prepare(
+            'SELECT 1 FROM product_batches WHERE product_id = ? AND purchase_id = ? LIMIT 1'
+          ).get(line.product.id, po.id)
+        );
+        if (hasSourceBatchRecords && batchRem > 0.0001) {
+          throw new Error(
+            `لا يمكن إتمام مرتجع المورد: الكمية المتاحة في تشغيلات فاتورة الشراء للصنف (${line.product.name}) غير كافية. المتاح ${Number((line.qty - batchRem).toFixed(3))} والمطلوب ${line.qty}. تمت حماية المخزون من عدم تطابق الكميات.`
+          );
+        }
+
         const moveId = `mv-${crypto.randomBytes(4).toString('hex')}`;
         this.db
           .prepare(
