@@ -573,6 +573,12 @@ export class InventoryCostingService {
       now
     );
 
+    this.db.prepare(`
+      UPDATE activity_inventory_policies
+      SET locked_at = COALESCE(locked_at, ?), updated_at = ?
+      WHERE activity_id = ?
+    `).run(now, now, input.activityId);
+
     return { quantity, unitCost, totalCost, valuationMethod: policy.valuationMethod };
   }
 
