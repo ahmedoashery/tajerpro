@@ -985,16 +985,30 @@ export class PurchasesAndStocktakeRepository {
           .prepare('UPDATE purchase_items SET returned_quantity = ? WHERE id = ?')
           .run(nextItemReturned, line.poItem.id);
 
-        this.costing.consumeForStockOut({
+        const exactReceiptReturn = this.costing.consumePurchaseReceiptForReturn({
           productId: line.product.id,
           activityId: line.product.activityId,
+          purchaseId: po.id,
+          purchaseItemId: line.poItem.id,
           quantity: line.qty,
-          sourceType: 'PURCHASE_RETURN',
-          sourceId: `${returnId}:${line.poItem.id}`,
+          returnId,
           actorName,
-          notes: `مرتجع مشتريات ${po.purchaseNumber} وفق طريقة تقييم المخزون`,
           createdAt: now,
         });
+        if (!exactReceiptReturn) {
+          // Legacy purchase receipts may not have source-linked layers. Use the
+          // activity valuation method against the documented legacy cost pool.
+          this.costing.consumeForStockOut({
+            productId: line.product.id,
+            activityId: line.product.activityId,
+            quantity: line.qty,
+            sourceType: 'PURCHASE_RETURN_LEGACY',
+            sourceId: `${returnId}:${line.poItem.id}`,
+            actorName,
+            notes: `مرتجع مشتريات قديم ${po.purchaseNumber} وفق طريقة تقييم المخزون`,
+            createdAt: now,
+          });
+        }
 
         const nextStock = Number((line.product.stockQty - line.qty).toFixed(3));
         this.db
