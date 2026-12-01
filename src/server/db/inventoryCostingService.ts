@@ -355,6 +355,107 @@ export class InventoryCostingService {
     };
   }
 
+  public consumeForStockOut(input: {
+    productId: string;
+    activityId: StoreActivityId;
+    quantity: number;
+    sourceType: string;
+    sourceId: string;
+    actorName?: string;
+    notes?: string;
+    createdAt?: string;
+  }): { quantity: number; unitCost: number; totalCost: number; valuationMethod: InventoryValuationMethod } {
+    const quantity = Number(input.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error('كمية الصرف المخزني غير صالحة.');
+    }
+    const policy = this.getActivityPolicy(input.activityId);
+    const layers = this.db.prepare(`
+      SELECT * FROM inventory_cost_layers
+      WHERE product_id = ? AND activity_id = ? AND remaining_qty > 0.0000001
+      ORDER BY received_at ASC, sequence_no ASC, id ASC
+    `).all(input.productId, input.activityId) as CostLayerRow[];
+    const availableQty = roundCost(layers.reduce((sum, layer) => sum + Number(layer.remaining_qty), 0));
+    const availableValue = roundCost(layers.reduce((sum, layer) => sum + Number(layer.remaining_value), 0));
+    if (availableQty + 0.0000001 < quantity) {
+      throw new Error(`لا يمكن اعتماد الصرف: الرصيد ذو التكلفة الموثقة (${availableQty}) أقل من الكمية المطلوبة (${quantity}).`);
+    }
+
+    const now = input.createdAt || new Date().toISOString();
+    let totalCost = 0;
+    let unitCost = 0;
+    if (policy.valuationMethod === 'FIFO') {
+      let remaining = quantity;
+      for (const layer of layers) {
+        if (remaining <= 0.0000001) break;
+        const take = Math.min(remaining, Number(layer.remaining_qty));
+        const value = roundCost(take * Number(layer.unit_cost));
+        this.db.prepare(`
+          UPDATE inventory_cost_layers
+          SET remaining_qty = ?, remaining_value = ?
+          WHERE id = ?
+        `).run(
+          roundCost(Number(layer.remaining_qty) - take),
+          roundCost(Math.max(0, Number(layer.remaining_value) - value)),
+          layer.id
+        );
+        totalCost = roundCost(totalCost + value);
+        remaining = roundCost(remaining - take);
+      }
+      if (remaining > 0.0000001) throw new Error('تعذر استهلاك طبقات التكلفة بالكامل.');
+      unitCost = roundCost(totalCost / quantity);
+    } else {
+      unitCost = roundCost(availableValue / availableQty);
+      totalCost = roundCost(unitCost * quantity);
+      let qtyLeft = quantity;
+      let valueLeft = totalCost;
+      for (let index = 0; index < layers.length; index += 1) {
+        const layer = layers[index];
+        const isLast = index === layers.length - 1;
+        const take = isLast
+          ? qtyLeft
+          : roundCost(quantity * (Number(layer.remaining_qty) / availableQty));
+        const boundedTake = Math.min(Number(layer.remaining_qty), Math.max(0, take));
+        const valueTake = isLast
+          ? valueLeft
+          : roundCost(Number(layer.remaining_value) * (boundedTake / Number(layer.remaining_qty)));
+        this.db.prepare(`
+          UPDATE inventory_cost_layers
+          SET remaining_qty = ?, remaining_value = ?
+          WHERE id = ?
+        `).run(
+          roundCost(Number(layer.remaining_qty) - boundedTake),
+          roundCost(Math.max(0, Number(layer.remaining_value) - valueTake)),
+          layer.id
+        );
+        qtyLeft = roundCost(qtyLeft - boundedTake);
+        valueLeft = roundCost(valueLeft - valueTake);
+      }
+    }
+
+    this.db.prepare(`
+      INSERT INTO inventory_cost_transactions (
+        id, product_id, activity_id, movement_type, source_type, source_id,
+        quantity_delta, value_delta, unit_cost, actor_name, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      makeId('ict'),
+      input.productId,
+      input.activityId,
+      input.sourceType,
+      input.sourceType,
+      input.sourceId,
+      -quantity,
+      -totalCost,
+      unitCost,
+      input.actorName || '',
+      input.notes || '',
+      now
+    );
+
+    return { quantity, unitCost, totalCost, valuationMethod: policy.valuationMethod };
+  }
+
   public restoreSaleCost(
     invoiceId: string,
     quantitiesByItem: Map<string, number>,
