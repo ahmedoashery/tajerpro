@@ -3469,6 +3469,19 @@ export class StoreDatabase {
     };
 
     const tx = this.db.transaction(() => {
+      const returnQtyByItem = new Map(
+        existing.items.map((item) => [
+          item.id,
+          Number(Math.max(0, item.quantity - Number(item.returnedQuantity || 0)).toFixed(3)),
+        ])
+      );
+      this.inventoryCosting.restoreSaleCost(
+        invoiceId,
+        returnQtyByItem,
+        safeActor,
+        'customer_return'
+      );
+
       for (const item of existing.items) {
         const remainingQty = Number(Math.max(0, item.quantity - Number(item.returnedQuantity || 0)).toFixed(3));
         if (remainingQty <= 0.0001) continue;
@@ -3476,7 +3489,12 @@ export class StoreDatabase {
         if (prod) {
           const nextStock = Number((prod.stockQty + remainingQty).toFixed(3));
           this.db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?').run(nextStock, now, prod.id);
-          this.batchRepo.restoreBatchQty(prod.id, remainingQty);
+          const restoredExactBatches = this.batchRepo.restoreBatchIssueAllocations(
+            item.id,
+            remainingQty,
+            item.quantity
+          );
+          if (!restoredExactBatches) this.batchRepo.restoreBatchQty(prod.id, remainingQty);
           const moveId = `mv-${crypto.randomBytes(4).toString('hex')}`;
           this.db
             .prepare(
