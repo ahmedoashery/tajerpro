@@ -12,12 +12,14 @@ Status: Core posting integration in progress; not production-ready.
 - Purchase receipts create cost layers for every received line, including non-batch items.
 - Purchase edits reverse an unconsumed source layer and create replacement layers. If a source layer was consumed, editing is blocked and the user must use a return or an approved adjustment.
 - Supplier returns consume the original purchase-line layer when available; legacy receipts without a source layer use the configured valuation pool.
+- Supplier returns against source-linked physical batches now fail atomically if the exact source batch cannot cover the full return; other batches are never substituted.
 - Sales consume valuation layers and snapshot exact extended COGS on invoice lines.
 - Physical FEFO/FIFO batch issues are recorded separately from accounting cost-layer allocations.
 - Expired batches are excluded from issue selection; a sale is blocked if tracked batch quantities cannot cover the requested quantity.
 - Full returns, partial returns, and sale invoice edits restore/reverse the original cost allocations; exact batch allocations are restored when present.
 - Positive/negative stock adjustments, stocktake differences, and Excel stock changes update the cost ledger in the same transaction as their stock quantity changes.
 - Added tests for FIFO, moving average, insufficient cost basis, policy locking, FIFO restoration, and stock-out valuation.
+- Added an integration regression case proving that a supplier return cannot silently deduct a different purchase batch when physical FEFO issue and accounting FIFO valuation diverge.
 
 ## Important safeguards
 
