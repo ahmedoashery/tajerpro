@@ -2788,6 +2788,8 @@ export class StoreDatabase {
 
     const updatedProducts: Product[] = [];
     const movements: StockMovement[] = [];
+    const costAllocationsByItem = new Map<string, ReturnType<InventoryCostingService['consumeForSale']>['allocations']>();
+    const batchAllocationsByItem = new Map<string, Array<{ batchId: string; quantity: number }>>();
     const allTreasuries = this.getTreasuries();
     const defaultTreasuryForMethod = (m: Exclude<PaymentMethod, 'split'>): TreasuryAccount | null => {
       const typeMap: Record<string, TreasuryType> = {
@@ -2806,8 +2808,14 @@ export class StoreDatabase {
     };
 
     const tx = this.db.transaction(() => {
-      // 1) Reverse previous stock deductions & batches
+      // 1) Reverse previous stock, exact batch issues, and historical cost allocations.
       const oldQtyByProd = new Map<string, number>();
+      this.inventoryCosting.restoreSaleCost(
+        invoiceId,
+        new Map(existing.items.map((item) => [item.id, item.quantity])),
+        cashierName,
+        'edit_reversal'
+      );
       for (const oldItem of existing.items) {
         oldQtyByProd.set(
           oldItem.productId,
@@ -2819,7 +2827,12 @@ export class StoreDatabase {
           this.db
             .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?')
             .run(restoredStock, now, prod.id);
-          this.batchRepo.restoreBatchQty(prod.id, oldItem.quantity);
+          const restoredExactBatches = this.batchRepo.restoreBatchIssueAllocations(
+            oldItem.id,
+            oldItem.quantity,
+            oldItem.quantity
+          );
+          if (!restoredExactBatches) this.batchRepo.restoreBatchQty(prod.id, oldItem.quantity);
         }
       }
 
@@ -2972,19 +2985,31 @@ export class StoreDatabase {
           resolvedUnitPrice = prod.currentSalePrice;
         }
 
+        const itemId = `item-${crypto.randomBytes(4).toString('hex')}`;
+        const batchAllocations = this.batchRepo.consumeFefoBatches(prod.id, qty);
+        const costConsumption = this.inventoryCosting.consumeForSale({
+          productId: prod.id,
+          activityId: prod.activityId,
+          quantity: qty,
+          invoiceId,
+          invoiceItemId: itemId,
+          actorName: cashierName,
+          createdAt: now,
+        });
+        costAllocationsByItem.set(itemId, costConsumption.allocations);
+        batchAllocationsByItem.set(itemId, batchAllocations);
+
         const nextStock = Number((prod.stockQty - qty).toFixed(3));
         this.db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?').run(nextStock, now, prod.id);
-        this.batchRepo.consumeFefoBatches(prod.id, qty);
 
         newQtyByProd.set(prod.id, Number(((newQtyByProd.get(prod.id) || 0) + qty).toFixed(3)));
 
-        const oldCostItem = existing.items.find((it) => it.productId === prod.id);
-        const unitCostAtSale = oldCostItem ? oldCostItem.unitCostAtSale : prod.currentCostPrice;
+        const unitCostAtSale = costConsumption.unitCost;
         const disc = Math.max(0, Number(reqItem.discountAmount || 0));
         const gross = Number((resolvedUnitPrice * qty).toFixed(2));
         const cappedDisc = Math.min(gross, disc);
         const lineTotal = Number(Math.max(0, gross - cappedDisc).toFixed(2));
-        const lineCost = Number((unitCostAtSale * qty).toFixed(2));
+        const lineCost = roundMoney(costConsumption.totalCost);
         const lineProfit = Number((lineTotal - lineCost).toFixed(2));
 
         subtotal += gross;
@@ -2992,7 +3017,7 @@ export class StoreDatabase {
         totalCostAtSale += lineCost;
 
         resolvedItems.push({
-          id: `item-${crypto.randomBytes(4).toString('hex')}`,
+          id: itemId,
           invoiceId,
           productId: prod.id,
           productName: prod.name,
@@ -3303,6 +3328,27 @@ export class StoreDatabase {
           item.lineTotal,
           item.lineProfit
         );
+      }
+
+      this.inventoryCosting.persistSaleAllocations(
+        resolvedItems.flatMap((item) => costAllocationsByItem.get(item.id) || [])
+      );
+      const insertBatchIssue = this.db.prepare(`
+        INSERT INTO inventory_batch_issue_allocations
+          (id, invoice_id, invoice_item_id, batch_id, quantity, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of resolvedItems) {
+        for (const allocation of batchAllocationsByItem.get(item.id) || []) {
+          insertBatchIssue.run(
+            `ibia-${crypto.randomBytes(8).toString('hex')}`,
+            invoiceId,
+            item.id,
+            allocation.batchId,
+            allocation.quantity,
+            now
+          );
+        }
       }
 
       if (input.customerId && customerRow) {
