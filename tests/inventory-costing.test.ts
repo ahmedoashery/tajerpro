@@ -50,6 +50,14 @@ const createCostingDb = (): Database.Database => {
       notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+    CREATE TABLE invoice_items (
+      id TEXT PRIMARY KEY,
+      invoice_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      activity_id TEXT NOT NULL,
+      quantity REAL NOT NULL,
+      unit_cost_at_sale REAL NOT NULL
+    );
     CREATE TABLE inventory_cost_allocations (
       id TEXT PRIMARY KEY,
       invoice_id TEXT NOT NULL,
@@ -168,6 +176,90 @@ describe('InventoryCostingService', () => {
         receivedAt: '2026-01-03T00:00:00.000Z',
       });
       assert.equal(costing.getProductCostBalance('p-1').averageUnitCost, 21);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('restores exact FIFO cost layers when a sale is returned or edited', () => {
+    const db = createCostingDb();
+    try {
+      const costing = new InventoryCostingService(db);
+      costing.receiveStock({
+        productId: 'p-1',
+        activityId: 'grocery',
+        sourceType: 'purchase_line',
+        sourceId: 'purchase-1',
+        sourceLineId: 'line-1',
+        quantity: 5,
+        unitCost: 10,
+        receivedAt: '2026-01-01T00:00:00.000Z',
+      });
+      costing.receiveStock({
+        productId: 'p-1',
+        activityId: 'grocery',
+        sourceType: 'purchase_line',
+        sourceId: 'purchase-2',
+        sourceLineId: 'line-2',
+        quantity: 5,
+        unitCost: 20,
+        receivedAt: '2026-01-02T00:00:00.000Z',
+      });
+      db.prepare(`
+        INSERT INTO invoice_items (id, invoice_id, product_id, activity_id, quantity, unit_cost_at_sale)
+        VALUES ('item-1', 'inv-1', 'p-1', 'grocery', 6, 11.666667)
+      `).run();
+      const sale = costing.consumeForSale({
+        productId: 'p-1',
+        activityId: 'grocery',
+        quantity: 6,
+        invoiceId: 'inv-1',
+        invoiceItemId: 'item-1',
+      });
+      costing.persistSaleAllocations(sale.allocations);
+      assert.equal(costing.getProductCostBalance('p-1').quantity, 4);
+
+      costing.restoreSaleCost('inv-1', new Map([['item-1', 6]]), 'tester', 'edit_reversal');
+      assert.deepEqual(costing.getProductCostBalance('p-1'), {
+        quantity: 10,
+        value: 150,
+        averageUnitCost: 15,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('uses the configured valuation method for stock-out adjustments', () => {
+    const db = createCostingDb();
+    try {
+      const costing = new InventoryCostingService(db);
+      costing.setActivityPolicy({
+        activityId: 'grocery',
+        valuationMethod: 'MOVING_AVERAGE',
+        defaultIssuePolicy: 'FIFO',
+      });
+      costing.receiveStock({
+        productId: 'p-1',
+        activityId: 'grocery',
+        sourceType: 'opening',
+        sourceId: 'opening-1',
+        quantity: 3,
+        unitCost: 12,
+      });
+      const result = costing.consumeForStockOut({
+        productId: 'p-1',
+        activityId: 'grocery',
+        quantity: 1,
+        sourceType: 'STOCK_ADJUSTMENT_DECREASE',
+        sourceId: 'adjust-1',
+      });
+      assert.equal(result.totalCost, 12);
+      assert.deepEqual(costing.getProductCostBalance('p-1'), {
+        quantity: 2,
+        value: 24,
+        averageUnitCost: 12,
+      });
     } finally {
       db.close();
     }
