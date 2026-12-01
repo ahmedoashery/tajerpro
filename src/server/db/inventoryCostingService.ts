@@ -252,12 +252,6 @@ export class InventoryCostingService {
         SET remaining_qty = ?, remaining_value = ?
         WHERE id = ?
       `);
-      const insertAllocation = this.db.prepare(`
-        INSERT INTO inventory_cost_allocations
-          (id, invoice_id, invoice_item_id, layer_id, quantity, unit_cost, total_cost, valuation_method, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'FIFO', ?)
-      `);
-
       for (const layer of layers) {
         if (remaining <= 0.0000001) break;
         const take = Math.min(remaining, Number(layer.remaining_qty));
@@ -265,18 +259,8 @@ export class InventoryCostingService {
         const nextQty = roundCost(Number(layer.remaining_qty) - take);
         const nextValue = roundCost(Math.max(0, Number(layer.remaining_value) - cost));
         updateLayer.run(nextQty, nextValue, layer.id);
-        insertAllocation.run(
-          makeId('ica'),
-          input.invoiceId,
-          input.invoiceItemId,
-          layer.id,
-          take,
-          Number(layer.unit_cost),
-          cost,
-          now
-        );
         allocations.push({
-          id: '',
+          id: makeId('ica'),
           invoiceId: input.invoiceId,
           invoiceItemId: input.invoiceItemId,
           layerId: layer.id,
@@ -327,19 +311,6 @@ export class InventoryCostingService {
       }
 
       const allocationId = makeId('ica');
-      this.db.prepare(`
-        INSERT INTO inventory_cost_allocations
-          (id, invoice_id, invoice_item_id, layer_id, quantity, unit_cost, total_cost, valuation_method, created_at)
-        VALUES (?, ?, ?, NULL, ?, ?, ?, 'MOVING_AVERAGE', ?)
-      `).run(
-        allocationId,
-        input.invoiceId,
-        input.invoiceItemId,
-        quantity,
-        unitCost,
-        totalCost,
-        now
-      );
       allocations.push({
         id: allocationId,
         invoiceId: input.invoiceId,
@@ -382,6 +353,27 @@ export class InventoryCostingService {
       totalCost,
       allocations,
     };
+  }
+
+  public persistSaleAllocations(allocations: InventoryCostAllocation[]): void {
+    const insert = this.db.prepare(`
+      INSERT INTO inventory_cost_allocations
+        (id, invoice_id, invoice_item_id, layer_id, quantity, unit_cost, total_cost, valuation_method, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const allocation of allocations) {
+      insert.run(
+        allocation.id,
+        allocation.invoiceId,
+        allocation.invoiceItemId,
+        allocation.layerId,
+        allocation.quantity,
+        allocation.unitCost,
+        allocation.totalCost,
+        allocation.valuationMethod,
+        allocation.createdAt
+      );
+    }
   }
 
   public getProductCostBalance(productId: string): { quantity: number; value: number; averageUnitCost: number } {
