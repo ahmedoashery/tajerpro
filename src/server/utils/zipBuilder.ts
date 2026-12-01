@@ -121,6 +121,7 @@ const DEFAULT_IGNORED_DIRS = new Set([
   'dev-dist',
   'data',
   '.tajirpro-keys',
+  '.runtime',
   '.aistudio',
   'workspace',
 ]);

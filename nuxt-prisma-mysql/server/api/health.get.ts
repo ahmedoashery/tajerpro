@@ -6,9 +6,12 @@ export default defineEventHandler(async () => {
   if (!isDatabaseConfigured()) {
     return {
       ok: false,
+      healthy: true,
+      dbReady: false,
       configured: false,
       dbEngine: 'mysql',
       orm: 'prisma',
+      storeName: 'تاجر برو',
       error: 'لم يتم ضبط متغير DATABASE_URL لخادم MySQL 8.0 بعد.',
       latencyMs: Math.max(1, Date.now() - started),
       serverTime: new Date().toISOString(),
@@ -20,6 +23,8 @@ export default defineEventHandler(async () => {
     const settings = await prisma.storeSettings.findUnique({ where: { id: 1 } });
     return {
       ok: true,
+      healthy: true,
+      dbReady: true,
       configured: true,
       dbEngine: 'mysql',
       orm: 'prisma',
@@ -30,9 +35,12 @@ export default defineEventHandler(async () => {
   } catch (err) {
     return {
       ok: false,
+      healthy: true,
+      dbReady: false,
       configured: true,
       dbEngine: 'mysql',
       orm: 'prisma',
+      storeName: 'تاجر برو',
       error: err instanceof Error ? err.message : 'تعذر الاتصال بخادم MySQL',
       latencyMs: Math.max(1, Date.now() - started),
       serverTime: new Date().toISOString(),

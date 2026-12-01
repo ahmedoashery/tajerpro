@@ -1260,6 +1260,387 @@ describe('TajirPro Comprehensive Financial, Inventory & Shift Accounting Audit',
     // Cannot cancel or modify an already converted quotation
     assert.throws(() => db.updateQuotationStatus(qt.id, 'cancelled'), /تحويله بالفعل/);
   });
+
+  it('17. Opening Balance (Customers/Suppliers): Create, Delta Edit, Batch Import & Statement Master+Details', () => {
+    const cust = db.addCustomer({
+      name: 'عميل رصيد افتتاحي',
+      phone: '01060606060',
+      openingBalance: 450,
+      creditLimit: 5000,
+    });
+    assert.equal(cust.openingBalance, 450);
+    assert.equal(cust.balanceDue, 450);
+
+    // Zero-invoice customer statement must show opening balance row & closingBalance = 450
+    const stmtInit = db.getCustomerStatement(cust.id);
+    assert.equal(stmtInit.openingBalance, 450);
+    assert.equal(stmtInit.closingBalance, 450);
+    assert.equal(stmtInit.entries.length, 1);
+    assert.equal(stmtInit.entries[0].reference, 'رصيد افتتاحي');
+    assert.equal(stmtInit.entries[0].debit, 450);
+
+    // Edit opening balance from 450 -> 600 => balanceDue increases by delta (+150 -> 600)
+    const custEdited = db.updateCustomer(cust.id, { openingBalance: 600 });
+    assert.equal(custEdited.openingBalance, 600);
+    assert.equal(custEdited.balanceDue, 600);
+
+    // Supplier opening balance create & delta edit
+    const sup = db.addSupplier({
+      name: 'مورد رصيد افتتاحي',
+      phone: '01170707070',
+      category: 'تغذية',
+      openingBalance: 1200,
+    });
+    assert.equal(sup.openingBalance, 1200);
+    assert.equal(sup.balanceDue, 1200);
+    const supEdited = db.updateSupplier(sup.id, { openingBalance: 950 });
+    assert.equal(supEdited.openingBalance, 950);
+    assert.equal(supEdited.balanceDue, 950);
+    const supStmt = db.getSupplierStatement(sup.id);
+    assert.equal(supStmt.openingBalance, 950);
+    assert.equal(supStmt.closingBalance, 950);
+
+    // Excel/CSV batch import with 'الرصيد الافتتاحي' for both new & existing records
+    const impCust = db.importCustomersBatch([
+      { الاسم: 'عميل مستورد برصيد', الهاتف: '01290909090', 'الرصيد الافتتاحي': '325.50', 'الحد الائتماني': 3000 },
+      { الاسم: 'عميل رصيد افتتاحي', الهاتف: '01060606060', 'الرصيد الافتتاحي': '700' },
+    ]);
+    assert.equal(impCust.inserted, 1);
+    assert.equal(impCust.updated, 1);
+    const importedNewCust = db.getCustomers().find((c) => c.phone === '01290909090')!;
+    assert.equal(importedNewCust.openingBalance, 325.5);
+    assert.equal(importedNewCust.balanceDue, 325.5);
+    const importedUpdatedCust = db.getCustomers().find((c) => c.id === cust.id)!;
+    assert.equal(importedUpdatedCust.openingBalance, 700);
+    assert.equal(importedUpdatedCust.balanceDue, 700);
+
+    const impSup = db.importSuppliersBatch([
+      { الاسم: 'مورد مستورد برصيد', الهاتف: '01580808080', القسم: 'بقالة', 'الرصيد الافتتاحي': '1,500' },
+    ]);
+    assert.equal(impSup.inserted, 1);
+    const importedNewSup = db.getSuppliers().find((s) => s.phone === '01580808080')!;
+    assert.equal(importedNewSup.openingBalance, 1500);
+    assert.equal(importedNewSup.balanceDue, 1500);
+  });
+
+  it('18. Walk-in Cash Full Payment Guard & Registered Customer Partial Payment Auto-Credit Split', () => {
+    const { product } = db.createProduct({
+      name: 'صنف اختبار السداد الجزئي والآجل',
+      category: 'مواد غذائية',
+      unit: 'قطعة',
+      currentCostPrice: 50,
+      currentSalePrice: 100,
+      stockQty: 30,
+      minStockAlert: 5,
+      actorName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+    });
+
+    // Walk-in cash customer MUST NOT leave unpaid remainder or use credit
+    assert.throws(() => {
+      db.createSaleInvoice({
+        items: [{ productId: product.id, quantity: 3 }], // 300
+        paymentMethod: 'cash',
+        paidAmount: 200,
+        cashierName: 'مدقق الاختبار',
+        terminalName: 'اختبار-1',
+      });
+    }, /عميل نقدي سريع/);
+
+    assert.throws(() => {
+      db.createSaleInvoice({
+        items: [{ productId: product.id, quantity: 2 }],
+        paymentMethod: 'credit',
+        cashierName: 'مدقق الاختبار',
+        terminalName: 'اختبار-1',
+      });
+    }, /عميل نقدي سريع/);
+
+    // Registered customer paying 120 out of 300 cash => auto-splits 120 cash + 180 credit
+    const cust = db.addCustomer({
+      name: 'عميل سداد جزئي آجل',
+      phone: '01031313131',
+      creditLimit: 2000,
+    });
+    const cashBefore = db.getTreasuries().find((t) => t.id === 'trs-cash-main')!.currentBalance;
+
+    const partialSale = db.createSaleInvoice({
+      items: [{ productId: product.id, quantity: 3 }], // 300 EGP
+      customerId: cust.id,
+      paymentMethod: 'cash',
+      treasuryId: 'trs-cash-main',
+      paidAmount: 120,
+      cashierName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+    });
+
+    assert.equal(partialSale.invoice.grandTotal, 300);
+    assert.equal(partialSale.invoice.paidAmount, 120);
+    assert.equal(partialSale.invoice.changeAmount, 0);
+    assert.equal(partialSale.invoice.paymentMethod, 'split');
+    assert.equal(partialSale.invoice.allocations!.length, 2);
+    assert.equal(
+      partialSale.invoice.allocations!.find((a) => a.method === 'credit')?.amount,
+      180
+    );
+
+    const cashAfter = db.getTreasuries().find((t) => t.id === 'trs-cash-main')!.currentBalance;
+    assert.equal(Number((cashAfter - cashBefore).toFixed(2)), 120);
+    const updatedCust = db.getCustomers().find((c) => c.id === cust.id)!;
+    assert.equal(updatedCust.balanceDue, 180);
+
+    // Master+Details statement reflects debit 300, credit 120 -> balance 180 + items breakdown
+    const stmt = db.getCustomerStatement(cust.id);
+    assert.equal(stmt.closingBalance, 180);
+    assert.equal(stmt.entries[0].items!.length, 1);
+    assert.equal(stmt.entries[0].items![0].productName, product.name);
+  });
+
+  it('19. Commercial Activity Locking & Custom Activity Creation in Database Setup', () => {
+    // Attempt to switch activityId on an already initialized database must keep current activityId locked
+    const beforeSettings = db.getSettings();
+    const afterSettings = db.updateStoreSettings({
+      activityId: 'electronics',
+      storeName: 'اختبار قفل النشاط',
+    });
+    assert.equal(afterSettings.storeName, 'اختبار قفل النشاط');
+    assert.equal(afterSettings.activityId, beforeSettings.activityId);
+
+    // Resetting / creating new empty DB with customActivityName persists custom activity & locks it
+    db.resetToEmptyDatabase({
+      mode: 'new_instance_setup',
+      storeName: 'معرض قطع غيار سيارات التوحيد',
+      customActivityName: 'قطع غيار السيارات والزيوت',
+      customCategories: ['زيوت محركات', 'فلاتر', 'بطاريات'],
+      customUnits: ['قطعة', 'جالون', 'طقم'],
+      openingCashBalance: 1500,
+      ownerName: 'أحمد المالك',
+      ownerPin: '1234',
+      archiveBeforeReset: false,
+    });
+
+    const newSettings = db.getSettings();
+    assert.ok(String(newSettings.activityId).startsWith('custom_'));
+    assert.equal(newSettings.setupCompleted, true);
+    const activities = db.getActivities();
+    const customAct = activities.find((a) => a.id === newSettings.activityId)!;
+    assert.ok(customAct);
+    assert.equal(customAct.nameAr, 'قطع غيار السيارات والزيوت');
+    assert.deepEqual(customAct.categories, ['زيوت محركات', 'فلاتر', 'بطاريات']);
+
+    // Activity remains locked after database creation
+    const lockedAttempt = db.updateStoreSettings({ activityId: 'grocery' });
+    assert.equal(lockedAttempt.activityId, newSettings.activityId);
+  });
+
+  it('20. Saved Sales Invoice Update (updateSaleInvoice): Stock, Customer Debt, Treasury & Chain Hash Integrity', () => {
+    // Re-initialize default treasuries/settings after test 19 wiped DB
+    db.resetDemoData();
+
+    const { product: p1 } = db.createProduct({
+      name: 'صنف تعديل فاتورة البيع أ',
+      category: 'مواد غذائية',
+      unit: 'قطعة',
+      currentCostPrice: 40,
+      currentSalePrice: 100,
+      stockQty: 20,
+      minStockAlert: 2,
+      actorName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+    });
+    const { product: p2 } = db.createProduct({
+      name: 'صنف تعديل فاتورة البيع ب',
+      category: 'مواد غذائية',
+      unit: 'قطعة',
+      currentCostPrice: 20,
+      currentSalePrice: 50,
+      stockQty: 15,
+      minStockAlert: 2,
+      actorName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+    });
+
+    const cust = db.addCustomer({
+      name: 'عميل تعديل الفاتورة',
+      phone: '01044556677',
+      creditLimit: 5000,
+    });
+
+    const cashBefore = db.getTreasuries().find((t) => t.id === 'trs-cash-main')!.currentBalance;
+
+    // Create initial invoice: 2*p1 (200) + 2*p2 (100) = 300, paid 100 cash + 200 credit
+    const created = db.createSaleInvoice({
+      items: [
+        { productId: p1.id, quantity: 2 },
+        { productId: p2.id, quantity: 2 },
+      ],
+      customerId: cust.id,
+      paymentMethod: 'cash',
+      treasuryId: 'trs-cash-main',
+      paidAmount: 100,
+      cashierName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+    });
+
+    assert.equal(db.getProductById(p1.id)!.stockQty, 18);
+    assert.equal(db.getProductById(p2.id)!.stockQty, 13);
+    assert.equal(db.getCustomers().find((c) => c.id === cust.id)!.balanceDue, 200);
+    assert.equal(
+      Number((db.getTreasuries().find((t) => t.id === 'trs-cash-main')!.currentBalance - cashBefore).toFixed(2)),
+      100
+    );
+
+    // Edit invoice: 5*p1 (500), remove p2, paid 350 cash + 150 credit
+    const updated = db.updateSaleInvoice(created.invoice.id, {
+      items: [{ productId: p1.id, quantity: 5 }],
+      customerId: cust.id,
+      paymentMethod: 'cash',
+      treasuryId: 'trs-cash-main',
+      paidAmount: 350,
+      cashierName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+    });
+
+    assert.equal(updated.invoice.id, created.invoice.id);
+    assert.equal(updated.invoice.invoiceNumber, created.invoice.invoiceNumber);
+    assert.equal(updated.invoice.grandTotal, 500);
+    assert.equal(updated.invoice.paidAmount, 350);
+    assert.equal(updated.invoice.paymentMethod, 'split');
+
+    // p1 should now be 20 - 5 = 15, and p2 completely restored to 15!
+    assert.equal(db.getProductById(p1.id)!.stockQty, 15);
+    assert.equal(db.getProductById(p2.id)!.stockQty, 15);
+
+    // Customer debt should be 150 and totalPurchases 500
+    const custAfter = db.getCustomers().find((c) => c.id === cust.id)!;
+    assert.equal(custAfter.balanceDue, 150);
+    assert.equal(custAfter.totalPurchases, 500);
+
+    // Cash treasury delta from baseline should be +350
+    const cashAfter = db.getTreasuries().find((t) => t.id === 'trs-cash-main')!.currentBalance;
+    assert.equal(Number((cashAfter - cashBefore).toFixed(2)), 350);
+
+    // Walk-in cash guard must still reject partial payment during update
+    assert.throws(() => {
+      db.updateSaleInvoice(created.invoice.id, {
+        items: [{ productId: p1.id, quantity: 2 }],
+        customerId: null,
+        paymentMethod: 'cash',
+        treasuryId: 'trs-cash-main',
+        paidAmount: 100,
+        cashierName: 'مدقق الاختبار',
+        terminalName: 'اختبار-1',
+      });
+    }, /عميل نقدي سريع/);
+
+    // Hash chain must remain intact after recomputation
+    const integrity = db.verifyLedgerIntegrity();
+    assert.equal(integrity.chainIntact, true);
+    assert.equal(integrity.brokenInvoiceIds.length, 0);
+
+    // Returned invoice cannot be edited
+    db.returnInvoice(created.invoice.id, 'مدقق الاختبار', 'اختبار-1');
+    assert.throws(() => {
+      db.updateSaleInvoice(created.invoice.id, {
+        items: [{ productId: p1.id, quantity: 1 }],
+        customerId: cust.id,
+        paymentMethod: 'cash',
+        cashierName: 'مدقق الاختبار',
+        terminalName: 'اختبار-1',
+      });
+    }, /مرتجع/);
+  });
+
+  it('21. Saved Purchase Order Update (updatePurchaseOrder): Stock, Supplier Debt, Treasury & Safety Guards', () => {
+    const { product: prod } = db.createProduct({
+      name: 'صنف تعديل فاتورة الشراء',
+      category: 'مواد غذائية',
+      unit: 'كرتونة',
+      currentCostPrice: 100,
+      currentSalePrice: 140,
+      stockQty: 5,
+      minStockAlert: 1,
+      actorName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+    });
+
+    const sup = db.addSupplier({
+      name: 'مورد تعديل الفاتورة',
+      phone: '01122334455',
+      category: 'بقالة',
+      openingBalance: 0,
+    });
+
+    const cashBefore = db.getTreasuries().find((t) => t.id === 'trs-cash-main')!.currentBalance;
+
+    // Create purchase: 10 units @ 100 = 1000, paid 400 cash, 600 credit debt
+    const po = db.createPurchaseOrder({
+      supplierId: sup.id,
+      supplierInvoiceRef: 'SUP-101',
+      paidAmount: 400,
+      paymentSource: 'cash',
+      treasuryId: 'trs-cash-main',
+      notes: 'توريد مبدئي',
+      actorName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+      items: [{ productId: prod.id, quantity: 10, unitCost: 100, newSalePrice: 145 }],
+    });
+
+    assert.equal(db.getProductById(prod.id)!.stockQty, 15);
+    assert.equal(db.getSuppliers().find((s) => s.id === sup.id)!.balanceDue, 600);
+    assert.equal(
+      Number((cashBefore - db.getTreasuries().find((t) => t.id === 'trs-cash-main')!.currentBalance).toFixed(2)),
+      400
+    );
+
+    // Edit purchase: 6 units @ 110 = 660, paid 500 cash, 160 debt
+    const updatedPo = db.updatePurchaseOrder(po.purchase.id, {
+      supplierId: sup.id,
+      supplierInvoiceRef: 'SUP-101-REV',
+      paidAmount: 500,
+      paymentSource: 'cash',
+      treasuryId: 'trs-cash-main',
+      notes: 'توريد معدل',
+      actorName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+      items: [{ productId: prod.id, quantity: 6, unitCost: 110, newSalePrice: 155 }],
+    });
+
+    assert.equal(updatedPo.purchase.id, po.purchase.id);
+    assert.equal(updatedPo.purchase.purchaseNumber, po.purchase.purchaseNumber);
+    assert.equal(updatedPo.purchase.grandTotal, 660);
+    assert.equal(updatedPo.purchase.paidAmount, 500);
+    assert.equal(updatedPo.purchase.remainingDebt, 160);
+    assert.equal(db.getProductById(prod.id)!.stockQty, 11); // 5 + 6
+    assert.equal(db.getProductById(prod.id)!.currentCostPrice, 110);
+    assert.equal(db.getProductById(prod.id)!.currentSalePrice, 155);
+    assert.equal(db.getSuppliers().find((s) => s.id === sup.id)!.balanceDue, 160);
+    assert.equal(
+      Number((cashBefore - db.getTreasuries().find((t) => t.id === 'trs-cash-main')!.currentBalance).toFixed(2)),
+      500
+    );
+
+    // Sell 9 units (stock becomes 2) -> reducing purchase from 6 to 1 would drop stock to -3 -> must throw when negative stock disallowed
+    db.createSaleInvoice({
+      items: [{ productId: prod.id, quantity: 9 }],
+      paymentMethod: 'cash',
+      cashierName: 'مدقق الاختبار',
+      terminalName: 'اختبار-1',
+    });
+
+    assert.throws(() => {
+      db.updatePurchaseOrder(po.purchase.id, {
+        supplierId: sup.id,
+        paidAmount: 110,
+        paymentSource: 'cash',
+        treasuryId: 'trs-cash-main',
+        actorName: 'مدقق الاختبار',
+        terminalName: 'اختبار-1',
+        items: [{ productId: prod.id, quantity: 1, unitCost: 110, newSalePrice: 155 }],
+      });
+    }, /تم بيعه بالفعل|أقل من الصفر/);
+  });
 });
+
 
 

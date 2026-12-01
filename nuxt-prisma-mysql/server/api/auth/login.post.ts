@@ -5,9 +5,12 @@ import {
   clearPinFailures,
   getEffectivePermissions,
   hashPin,
+  isLegacyPinHash,
   issueAuthToken,
   logSecurityAudit,
   recordPinFailure,
+  setNuxtSessionCookie,
+  verifyPin,
 } from '../../utils/crypto';
 import { getPrisma } from '../../utils/prisma';
 
@@ -30,7 +33,7 @@ export default defineEventHandler(async (event) => {
 
   const prisma = getPrisma();
   const user = await prisma.staffUser.findUnique({ where: { id: body.userId } });
-  if (!user || !user.active || user.pinHash !== hashPin(body.pin)) {
+  if (!user || !user.active || !verifyPin(body.pin, user.pinHash)) {
     recordPinFailure(clientIp);
     throw createError({ statusCode: 401, statusMessage: 'رمز الدخول (PIN) غير صحيح أو الحساب معطل' });
   }
@@ -38,7 +41,10 @@ export default defineEventHandler(async (event) => {
   clearPinFailures(clientIp);
   await prisma.staffUser.update({
     where: { id: user.id },
-    data: { lastLoginAt: new Date() },
+    data: {
+      lastLoginAt: new Date(),
+      ...(isLegacyPinHash(user.pinHash) ? { pinHash: hashPin(body.pin) } : {}),
+    },
   });
 
   const rolePerm = await prisma.rolePermission.findUnique({ where: { role: user.role } });
@@ -47,6 +53,7 @@ export default defineEventHandler(async (event) => {
     user.customPermissionsJson as Record<string, boolean> | null
   );
   const token = issueAuthToken({ id: user.id, role: user.role, tokenVersion: user.tokenVersion });
+  setNuxtSessionCookie(event, token);
 
   await logSecurityAudit(user, `تسجيل دخول ناجح (${user.name})`, 'auth', user.id);
 

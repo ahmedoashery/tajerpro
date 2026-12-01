@@ -1,6 +1,13 @@
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   ChevronUp,
+  Copy,
+  Edit3,
+  Eye,
   FilePlus2,
   FileSpreadsheet,
   Printer,
@@ -9,15 +16,17 @@ import {
   Sparkles,
   Truck,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePrint } from '../context/PrintContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
+import { useSectionPrefs, type SectionDefinition } from '../hooks/useSectionPrefs';
 import type {
   AutoReorderSupplierGroup,
   Product,
   PurchaseOrder,
   StaffUser,
+  StoreActivityProfile,
   StoreSettings,
   Supplier,
   TreasuryAccount,
@@ -33,6 +42,14 @@ import {
   InfiniteTableFooter,
   useExcelTableFilter,
 } from './ui/ExcelColumnFilter';
+import { RowContextMenu, type RowContextMenuState } from './ui/RowContextMenu';
+import { ViewCustomizerBar } from './ui/ViewCustomizerBar';
+
+const PURCHASES_SECTIONS: SectionDefinition[] = [
+  { id: 'summary_kpis', label: 'ملخص التوريدات والمديونية' },
+  { id: 'reorder_suggestions', label: 'مقترحات أوامر الشراء التلقائية' },
+  { id: 'filters_bar', label: 'شريط البحث والفلترة' },
+];
 
 interface PurchasesViewProps {
   purchases: PurchaseOrder[];
@@ -42,12 +59,15 @@ interface PurchasesViewProps {
   reorderSuggestions?: AutoReorderSupplierGroup[];
   prefillDraft?: AutoReorderSupplierGroup | null;
   onClearPrefillDraft?: () => void;
+  activeActivity?: StoreActivityProfile;
   settings: StoreSettings;
   currentUser: StaffUser;
   canManagePurchases: boolean;
   canViewCosts: boolean;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
   onMutated: (msg: string) => void;
+  onNotifyError?: (msg: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 const SOURCE_LABELS: Record<'cash' | 'bank_transfer' | 'credit', string> = {
@@ -64,12 +84,15 @@ export function PurchasesView({
   reorderSuggestions = [],
   prefillDraft = null,
   onClearPrefillDraft,
+  activeActivity,
   settings,
   currentUser,
   canManagePurchases,
   canViewCosts,
   apiFetch,
   onMutated,
+  onNotifyError,
+  onDirtyChange,
 }: PurchasesViewProps) {
   const { printDocument } = usePrint();
   const [search, setSearch] = useState('');
@@ -77,10 +100,23 @@ export function PurchasesView({
   const [debtFilter, setDebtFilter] = useState<'all' | 'unpaid' | 'paid'>('all');
   const [selectedId, setSelectedId] = useState<string>(purchases[0]?.id || '');
   const [showSuggestions, setShowSuggestions] = useState(true);
+  const [contextMenu, setContextMenu] = useState<RowContextMenuState<PurchaseOrder> | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+
+  const { isVisible, toggleSection, showAll, resetSections } = useSectionPrefs(
+    'purchases',
+    PURCHASES_SECTIONS
+  );
 
   const [showNewModal, setShowNewModal] = useState(false);
+  const [editingPurchase, setEditingPurchase] = useState<PurchaseOrder | null>(null);
+  const [modalDirty, setModalDirty] = useState(false);
   const [activePrefill, setActivePrefill] = useState<AutoReorderSupplierGroup | null>(null);
   const [returnTarget, setReturnTarget] = useState<PurchaseOrder | null>(null);
+
+  useEffect(() => {
+    onDirtyChange?.(showNewModal && modalDirty);
+  }, [showNewModal, modalDirty, onDirtyChange]);
 
   const activeTreasuries = useMemo(() => treasuries.filter((t) => t.active), [treasuries]);
 
@@ -132,6 +168,7 @@ export function PurchasesView({
   } = useInfiniteScroll(excel.filteredRows, {
     batchSize: 20,
     resetKey: `${debouncedSearch}-${debtFilter}-${excel.activeFilterKeys.join(',')}-${excel.sortState.columnKey}`,
+    rootRef: tableScrollRef,
   });
 
   useEffect(() => {
@@ -149,6 +186,16 @@ export function PurchasesView({
     [excel.filteredRows, selectedId]
   );
 
+  const selectedIndex = useMemo(
+    () => (selectedPurchase ? excel.filteredRows.findIndex((p) => p.id === selectedPurchase.id) : -1),
+    [excel.filteredRows, selectedPurchase]
+  );
+
+  const goToIndex = (idx: number) => {
+    if (idx < 0 || idx >= excel.filteredRows.length) return;
+    setSelectedId(excel.filteredRows[idx].id);
+  };
+
   const canReturnSelected = useMemo(() => {
     if (!selectedPurchase || !canManagePurchases) return false;
     return selectedPurchase.items.some((it) => it.quantity - (it.returnedQuantity || 0) > 0.0001);
@@ -163,7 +210,16 @@ export function PurchasesView({
     [suppliers]
   );
 
+  const canEditSelected = useMemo(() => {
+    if (!selectedPurchase || !canManagePurchases) return false;
+    return (
+      (selectedPurchase.returnedTotal || 0) <= 0.001 &&
+      (!selectedPurchase.returns || selectedPurchase.returns.length === 0)
+    );
+  }, [selectedPurchase, canManagePurchases]);
+
   const applyReorderGroup = useCallback((group: AutoReorderSupplierGroup) => {
+    setEditingPurchase(null);
     setActivePrefill(group);
     setShowNewModal(true);
   }, []);
@@ -189,21 +245,30 @@ export function PurchasesView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-4 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
-            <div>
-              <span className="text-slate-500">صافي التوريدات: </span>
-              <strong className="font-mono-num text-slate-900 dark:text-white">
-                {canViewCosts ? formatEGP(totalPurchasesAmount) : 'مقيد'}
-              </strong>
+          <ViewCustomizerBar
+            sections={PURCHASES_SECTIONS}
+            isVisible={isVisible}
+            onToggle={toggleSection}
+            onShowAll={showAll}
+            onReset={resetSections}
+          />
+          {isVisible('summary_kpis') && (
+            <div className="flex items-center gap-4 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
+              <div>
+                <span className="text-slate-500 dark:text-slate-400">صافي التوريدات: </span>
+                <strong className="font-mono-num text-slate-900 dark:text-white">
+                  {canViewCosts ? formatEGP(totalPurchasesAmount) : 'مقيد'}
+                </strong>
+              </div>
+              <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-700" />
+              <div>
+                <span className="text-slate-500 dark:text-slate-400">مديونية الموردين: </span>
+                <strong className="font-mono-num text-amber-600 dark:text-amber-400">
+                  {formatEGP(totalUnpaidSupplierDebt)}
+                </strong>
+              </div>
             </div>
-            <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-700" />
-            <div>
-              <span className="text-slate-500">مديونية الموردين: </span>
-              <strong className="font-mono-num text-amber-600 dark:text-amber-400">
-                {formatEGP(totalUnpaidSupplierDebt)}
-              </strong>
-            </div>
-          </div>
+          )}
 
           <button
             type="button"
@@ -319,6 +384,7 @@ export function PurchasesView({
             <button
               type="button"
               onClick={() => {
+                setEditingPurchase(null);
                 setActivePrefill(null);
                 setShowNewModal(true);
               }}
@@ -332,7 +398,7 @@ export function PurchasesView({
       </div>
 
       {/* Collapsible Auto-Reorder Suggestions Grouped by Supplier */}
-      {canManagePurchases && reorderSuggestions.length > 0 && (
+      {isVisible('reorder_suggestions') && canManagePurchases && reorderSuggestions.length > 0 && (
         <section className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 dark:border-amber-900/50 dark:bg-amber-950/20 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -391,6 +457,7 @@ export function PurchasesView({
       )}
 
       {/* Search & Excel Filter Bar */}
+      {isVisible('filters_bar') && (
       <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[240px] max-w-lg">
@@ -400,7 +467,7 @@ export function PurchasesView({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="بحث برقم التوريد أو اسم المورد أو الصنف..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-xs focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
           <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-xs dark:bg-slate-800">
@@ -418,7 +485,7 @@ export function PurchasesView({
                 className={`rounded-md px-3 py-1.5 font-semibold transition-colors ${
                   debtFilter === id
                     ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                 }`}
               >
                 {label}
@@ -436,11 +503,12 @@ export function PurchasesView({
           onClearAll={excel.clearAllFilters}
         />
       </div>
+      )}
 
       {/* Master-Detail Split Layout */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-start">
         <div className="lg:col-span-7 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
+          <div ref={tableScrollRef} className="overflow-auto max-h-[460px]">
             <table className="w-full text-right text-xs">
               <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                 <tr>
@@ -516,6 +584,11 @@ export function PurchasesView({
                       <tr
                         key={p.id}
                         onClick={() => setSelectedId(p.id)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setSelectedId(p.id);
+                          setContextMenu({ x: e.clientX, y: e.clientY, data: p });
+                        }}
                         className={`cursor-pointer transition-colors ${
                           isSelected
                             ? 'bg-emerald-50/70 dark:bg-emerald-500/10'
@@ -582,6 +655,63 @@ export function PurchasesView({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {excel.filteredRows.length > 1 && (
+                    <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950">
+                      <button
+                        type="button"
+                        disabled={selectedIndex <= 0}
+                        onClick={() => goToIndex(0)}
+                        title="الأولى"
+                        className="rounded p-1 text-slate-600 hover:bg-white disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        <ChevronsRight className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedIndex <= 0}
+                        onClick={() => goToIndex(selectedIndex - 1)}
+                        title="السابق"
+                        className="rounded p-1 text-slate-600 hover:bg-white disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="px-1.5 font-mono-num font-bold text-slate-700 dark:text-slate-200">
+                        {selectedIndex + 1} / {excel.filteredRows.length}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={selectedIndex < 0 || selectedIndex >= excel.filteredRows.length - 1}
+                        onClick={() => goToIndex(selectedIndex + 1)}
+                        title="التالي"
+                        className="rounded p-1 text-slate-600 hover:bg-white disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedIndex < 0 || selectedIndex >= excel.filteredRows.length - 1}
+                        onClick={() => goToIndex(excel.filteredRows.length - 1)}
+                        title="الأخيرة"
+                        className="rounded p-1 text-slate-600 hover:bg-white disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        <ChevronsLeft className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                  {canEditSelected && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActivePrefill(null);
+                        setEditingPurchase(selectedPurchase);
+                        setShowNewModal(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>تعديل الفاتورة</span>
+                    </button>
+                  )}
                   {canReturnSelected && (
                     <button
                       type="button"
@@ -739,19 +869,32 @@ export function PurchasesView({
           suppliers={suppliers}
           products={products}
           activeTreasuries={activeTreasuries}
+          activeActivity={activeActivity}
           prefillDraft={activePrefill}
+          editingPurchase={editingPurchase}
           currentUser={currentUser}
           apiFetch={apiFetch}
           onClose={() => {
             setShowNewModal(false);
+            setEditingPurchase(null);
             setActivePrefill(null);
+            setModalDirty(false);
           }}
-          onCreated={(purchase) => {
+          onCreated={(purchase, isEdit) => {
             setShowNewModal(false);
+            setEditingPurchase(null);
             setActivePrefill(null);
+            setModalDirty(false);
             setSelectedId(purchase.id);
-            onMutated(`تم اعتماد فاتورة التوريد ${purchase.purchaseNumber} وزيادة المخزون تلقائياً`);
+            onMutated(
+              isEdit
+                ? `تم تعديل وحفظ فاتورة المشتريات ${purchase.purchaseNumber} وتحديث المخزون والحسابات`
+                : `تم اعتماد فاتورة التوريد ${purchase.purchaseNumber} وزيادة المخزون تلقائياً`
+            );
           }}
+          onNotifyError={onNotifyError}
+          onDirtyChange={setModalDirty}
+          onEntityCreated={onMutated}
         />
       )}
 
@@ -766,6 +909,66 @@ export function PurchasesView({
             setReturnTarget(null);
             onMutated(msg);
           }}
+        />
+      )}
+
+      {contextMenu && (
+        <RowContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.data.purchaseNumber}
+          subtitle={`${contextMenu.data.supplierName} · ${formatEGP(contextMenu.data.grandTotal)}`}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              id: 'view',
+              label: 'عرض تفاصيل التوريد',
+              icon: <Eye className="h-3.5 w-3.5" />,
+              onClick: () => setSelectedId(contextMenu.data.id),
+            },
+            ...(canManagePurchases &&
+            (contextMenu.data.returnedTotal || 0) <= 0.001 &&
+            (!contextMenu.data.returns || contextMenu.data.returns.length === 0)
+              ? [
+                  {
+                    id: 'edit',
+                    label: 'تعديل فاتورة المشتريات',
+                    icon: <Edit3 className="h-3.5 w-3.5" />,
+                    onClick: () => {
+                      setActivePrefill(null);
+                      setEditingPurchase(contextMenu.data);
+                      setShowNewModal(true);
+                    },
+                  },
+                ]
+              : []),
+            {
+              id: 'print',
+              label: 'طباعة إذن الاستلام (A4)',
+              icon: <Printer className="h-3.5 w-3.5" />,
+              onClick: () =>
+                printDocument({ kind: 'purchase_a4', purchase: contextMenu.data, settings }),
+            },
+            {
+              id: 'copy',
+              label: 'نسخ رقم التوريد',
+              icon: <Copy className="h-3.5 w-3.5" />,
+              onClick: () => navigator.clipboard?.writeText(contextMenu.data.purchaseNumber).catch(() => undefined),
+            },
+            ...(canManagePurchases &&
+            contextMenu.data.items.some((it) => it.quantity - (it.returnedQuantity || 0) > 0.0001)
+              ? [
+                  {
+                    id: 'return',
+                    label: 'إرجاع بضاعة للمورد',
+                    icon: <RotateCcw className="h-3.5 w-3.5" />,
+                    danger: true,
+                    dividerBefore: true,
+                    onClick: () => setReturnTarget(contextMenu.data),
+                  },
+                ]
+              : []),
+          ]}
         />
       )}
     </div>

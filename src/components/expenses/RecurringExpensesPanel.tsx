@@ -358,7 +358,7 @@ export function RecurringExpensesPanel({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
-                              className="rounded border border-slate-200 px-1.5 py-1 text-[11px]"
+                              className="rounded border border-slate-200 px-1.5 py-1 text-[11px] text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                             >
                               لا
                             </button>

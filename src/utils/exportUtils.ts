@@ -140,17 +140,58 @@ export function exportWorkbookXlsx(filename: string, sheets: XlsxSheetInput[]): 
   XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
 }
 
-export async function parseXlsxFile(
-  file: File
-): Promise<{ sheets: Record<string, Array<Record<string, unknown>>>; sheetNames: string[] }> {
-  const buf = await file.arrayBuffer();
-  const wb = XLSX.read(buf, { type: 'array' });
-  const sheets: Record<string, Array<Record<string, unknown>>> = {};
-  for (const name of wb.SheetNames) {
-    const ws = wb.Sheets[name];
-    sheets[name] = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
+const MAX_XLSX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_XLSX_ROWS_PER_SHEET = 10000;
+const BLOCKED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeParsedRow(row: Record<string, unknown>): Record<string, unknown> {
+  const safe: Record<string, unknown> = Object.create(null);
+  for (const [k, v] of Object.entries(row)) {
+    if (!BLOCKED_OBJECT_KEYS.has(k)) {
+      safe[k] = v;
+    }
   }
-  return { sheets, sheetNames: wb.SheetNames };
+  return safe;
+}
+
+export async function parseXlsxFile(file: File): Promise<{
+  sheets: Record<string, Array<Record<string, unknown>>>;
+  sheetNames: string[];
+  sheetHeaders: Record<string, string[]>;
+}> {
+  if (file.size > MAX_XLSX_FILE_BYTES) {
+    throw new Error('حجم ملف Excel يتجاوز الحد الأقصى المسموح (10 ميجابايت).');
+  }
+  const isCsv = file.name.toLowerCase().endsWith('.csv');
+  const wb = isCsv
+    ? XLSX.read(await file.text(), { type: 'string' })
+    : XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  const sheets: Record<string, Array<Record<string, unknown>>> = {};
+  const sheetHeaders: Record<string, string[]> = {};
+  for (const name of wb.SheetNames) {
+    if (BLOCKED_OBJECT_KEYS.has(name)) continue;
+    const ws = wb.Sheets[name];
+    const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
+    if (rawRows.length > MAX_XLSX_ROWS_PER_SHEET) {
+      throw new Error(`ورقة العمل (${name}) تحتوي على أكثر من ${MAX_XLSX_ROWS_PER_SHEET} صف.`);
+    }
+    const rows = rawRows.map(sanitizeParsedRow);
+    sheets[name] = rows;
+    const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+    const headerRow = Array.isArray(rawMatrix[0])
+      ? rawMatrix[0]
+          .map((h) => String(h ?? '').trim())
+          .filter((h) => Boolean(h) && !BLOCKED_OBJECT_KEYS.has(h))
+      : [];
+    const keySet = new Set<string>(headerRow);
+    for (const r of rows.slice(0, 20)) {
+      for (const k of Object.keys(r)) {
+        if (k && !BLOCKED_OBJECT_KEYS.has(k)) keySet.add(k);
+      }
+    }
+    sheetHeaders[name] = Array.from(keySet);
+  }
+  return { sheets, sheetNames: wb.SheetNames.filter((n) => !BLOCKED_OBJECT_KEYS.has(n)), sheetHeaders };
 }
 
 export function exportTemplateAsXlsx(template: DocumentTemplateArtifact): void {
@@ -302,6 +343,37 @@ export function downloadDataUrl(dataUrl: string, filename: string): void {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+}
+
+export async function downloadProtectedArchive(
+  serverUrl: string,
+  endpointPath: string,
+  filename: string,
+  authToken?: string
+): Promise<void> {
+  const base = serverUrl ? serverUrl.replace(/\/+$/, '') : '';
+  const headers: Record<string, string> = {};
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+  const res = await fetch(`${base}${endpointPath}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers,
+  });
+  if (!res.ok) {
+    const errPayload = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+    throw new Error(errPayload?.error || `تعذر تنزيل الملف (HTTP ${res.status})`);
+  }
+  const blob = await res.blob();
+  const objUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(objUrl);
 }
 
 export async function exportElementToPng(el: HTMLElement, filename: string): Promise<string> {

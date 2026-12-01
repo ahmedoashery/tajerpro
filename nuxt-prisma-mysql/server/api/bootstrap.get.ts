@@ -1,5 +1,5 @@
 import { createError, defineEventHandler } from 'h3';
-import { STORE_ACTIVITIES } from '../utils/activities';
+import { resolveActivitiesList } from '../utils/activities';
 import { buildDashboardAndAlerts } from '../utils/analytics';
 import { getEffectivePermissions, resolveActor } from '../utils/crypto';
 import { getPrisma, isDatabaseConfigured, num } from '../utils/prisma';
@@ -58,19 +58,30 @@ export default defineEventHandler(async (event) => {
         earnRateEgpPerPoint: num(settings.earnRateEgpPerPoint, 50),
         pointValueEgp: num(settings.pointValueEgp, 1),
         cardFeePercent: num(settings.cardFeePercent, 1.5),
+        customCategories: Array.isArray(settings.customCategoriesJson) ? settings.customCategoriesJson : [],
+        customUnits: Array.isArray(settings.customUnitsJson) ? settings.customUnitsJson : [],
       }
     : null;
+  const resolvedActivities = resolveActivitiesList(settings);
 
   if (locked) {
     return {
       locked: true,
       authenticated: false,
       settings: normalizedSettings,
-      activities: STORE_ACTIVITIES,
-      staff: staff.map(({ customPermissions: _c, effectivePermissions: _e, ...basic }) => basic),
+      activities: resolvedActivities,
+      staff: staff
+        .filter((u) => u.active)
+        .map(({ id, name, role, active }) => ({
+          id,
+          name,
+          role,
+          active,
+          lastLoginAt: null,
+        })),
       rolePermissions: {},
       currentUser: null,
-      license,
+      license: license ? { status: license.status, plan: license.plan } : null,
       products: [],
       allProducts: [],
       treasuries: [],
@@ -95,6 +106,13 @@ export default defineEventHandler(async (event) => {
       reorderSuggestions: [],
     };
   }
+
+  const currentUser = staff.find((u) => u.id === actor?.id) || staff[0] || null;
+  const actorPerms = currentUser?.effectivePermissions || {};
+  const canSecurity = Boolean(actorPerms.manage_security_rbac);
+  const canReports = Boolean(actorPerms.view_reports);
+  const canExpenses = Boolean(actorPerms.manage_expenses || canReports);
+  const canPurchases = Boolean(actorPerms.manage_purchases || canReports);
 
   const [
     products,
@@ -129,29 +147,32 @@ export default defineEventHandler(async (event) => {
       orderBy: { createdAt: 'desc' },
       take: 150,
     }),
-    prisma.purchaseOrder.findMany({
-      include: { items: true, returns: { include: { items: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: 80,
-    }),
-    prisma.storeExpense.findMany({ orderBy: { createdAt: 'desc' }, take: 120 }),
-    prisma.recurringExpense.findMany({ orderBy: { nextDueDate: 'asc' } }),
+    canPurchases
+      ? prisma.purchaseOrder.findMany({
+          include: { items: true, returns: { include: { items: true } } },
+          orderBy: { createdAt: 'desc' },
+          take: 80,
+        })
+      : Promise.resolve([]),
+    canExpenses ? prisma.storeExpense.findMany({ orderBy: { createdAt: 'desc' }, take: 120 }) : Promise.resolve([]),
+    canExpenses ? prisma.recurringExpense.findMany({ orderBy: { nextDueDate: 'asc' } }) : Promise.resolve([]),
     prisma.customer.findMany({ orderBy: { name: 'asc' } }),
-    prisma.supplier.findMany({ orderBy: { name: 'asc' } }),
+    canPurchases || actorPerms.manage_inventory
+      ? prisma.supplier.findMany({ orderBy: { name: 'asc' } })
+      : Promise.resolve([]),
     prisma.productBatch.findMany({ orderBy: [{ expiryDate: 'asc' }, { createdAt: 'asc' }] }),
     prisma.storePromotion.findMany({ orderBy: { createdAt: 'desc' } }),
     prisma.salesQuotation.findMany({ orderBy: { createdAt: 'desc' }, take: 80 }),
-    prisma.equityPartner.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.equityDrawing.findMany({ orderBy: { createdAt: 'desc' }, take: 60 }),
-    prisma.scheduledReportConfig.findMany({ orderBy: { createdAt: 'asc' } }),
-    prisma.scheduledReportDigest.findMany({ orderBy: { createdAt: 'desc' }, take: 30 }),
+    canReports ? prisma.equityPartner.findMany({ orderBy: { createdAt: 'asc' } }) : Promise.resolve([]),
+    canReports ? prisma.equityDrawing.findMany({ orderBy: { createdAt: 'desc' }, take: 60 }) : Promise.resolve([]),
+    canReports ? prisma.scheduledReportConfig.findMany({ orderBy: { createdAt: 'asc' } }) : Promise.resolve([]),
+    canReports ? prisma.scheduledReportDigest.findMany({ orderBy: { createdAt: 'desc' }, take: 30 }) : Promise.resolve([]),
     prisma.stockMovement.findMany({ orderBy: { createdAt: 'desc' }, take: 60 }),
     prisma.productPriceHistory.findMany({ orderBy: { changedAt: 'desc' }, take: 60 }),
-    prisma.securityAuditLog.findMany({ orderBy: { timestamp: 'desc' }, take: 80 }),
+    canSecurity ? prisma.securityAuditLog.findMany({ orderBy: { timestamp: 'desc' }, take: 80 }) : Promise.resolve([]),
     buildDashboardAndAlerts(prisma),
   ]);
 
-  const currentUser = staff.find((u) => u.id === actor?.id) || staff[0] || null;
   const serializedProducts = products.map((p) => ({
     ...p,
     salePrice: num(p.salePrice),
@@ -164,12 +185,19 @@ export default defineEventHandler(async (event) => {
   }));
 
   const activeActivityId = normalizedSettings?.activityId || 'grocery';
+  const filteredStaff = canSecurity
+    ? staff
+    : staff.map(({ customPermissions: _c, effectivePermissions: _e, ...basic }) => ({
+        ...basic,
+        ...(basic.id === currentUser?.id ? { effectivePermissions: actorPerms } : {}),
+      }));
+  const filteredRolePerms = canSecurity ? rolePermissions : {};
 
   return {
     locked: false,
     authenticated: Boolean(actor),
     settings: normalizedSettings,
-    activities: STORE_ACTIVITIES,
+    activities: resolvedActivities,
     products: serializedProducts.filter((p) => p.activityId === activeActivityId),
     allProducts: serializedProducts,
     treasuries: treasuries.map((t) => ({ ...t, currentBalance: num(t.currentBalance) })),
@@ -245,13 +273,18 @@ export default defineEventHandler(async (event) => {
     recurringExpenses: recurringExpenses.map((r) => ({ ...r, amount: num(r.amount) })),
     customers: customers.map((c) => ({
       ...c,
+      openingBalance: num(c.openingBalance),
       balanceDue: num(c.balanceDue),
       totalPurchases: num(c.totalPurchases),
       creditLimit: num(c.creditLimit),
       defaultDiscountPercent: num(c.defaultDiscountPercent),
       storeCreditBalance: num(c.storeCreditBalance),
     })),
-    suppliers: suppliers.map((s) => ({ ...s, balanceOwed: num(s.balanceOwed) })),
+    suppliers: suppliers.map((s) => ({
+      ...s,
+      openingBalance: num(s.openingBalance),
+      balanceOwed: num(s.balanceOwed),
+    })),
     batches: batches.map((b) => ({
       ...b,
       qty: num(b.qty),
@@ -278,10 +311,10 @@ export default defineEventHandler(async (event) => {
     equityDrawings: equityDrawings.map((ed) => ({ ...ed, amount: num(ed.amount) })),
     scheduledReports,
     reportDigests,
-    staff,
-    rolePermissions,
+    staff: filteredStaff,
+    rolePermissions: filteredRolePerms,
     currentUser,
-    license,
+    license: canSecurity ? license : license ? { status: license.status, plan: license.plan } : null,
     movements: movements.map((m) => ({
       ...m,
       deltaQty: num(m.deltaQty),

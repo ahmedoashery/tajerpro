@@ -535,6 +535,11 @@ export class SchemaManager {
     this.safeAlter(`ALTER TABLE customers ADD COLUMN default_discount_percent REAL NOT NULL DEFAULT 0`);
     this.safeAlter(`ALTER TABLE purchase_orders ADD COLUMN returned_total REAL NOT NULL DEFAULT 0`);
     this.safeAlter(`ALTER TABLE purchase_items ADD COLUMN returned_quantity REAL NOT NULL DEFAULT 0`);
+    this.safeAlter(`ALTER TABLE store_settings ADD COLUMN skip_demo_seed INTEGER NOT NULL DEFAULT 0`);
+    this.safeAlter(`ALTER TABLE store_settings ADD COLUMN setup_completed INTEGER NOT NULL DEFAULT 1`);
+    this.safeAlter(`ALTER TABLE store_settings ADD COLUMN custom_activities_json TEXT NOT NULL DEFAULT '[]'`);
+    this.safeAlter(`ALTER TABLE customers ADD COLUMN opening_balance REAL NOT NULL DEFAULT 0`);
+    this.safeAlter(`ALTER TABLE suppliers ADD COLUMN opening_balance REAL NOT NULL DEFAULT 0`);
   }
 
   private backfillLegacyPriceTiers(): void {

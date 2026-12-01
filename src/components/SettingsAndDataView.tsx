@@ -11,12 +11,15 @@ import {
   Image as ImageIcon,
   KeyRound,
   LayoutTemplate,
+  Lock,
+  Palette,
   Plus,
   RefreshCw,
   Save,
   Server,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Store,
   Trash2,
   Upload,
@@ -44,6 +47,7 @@ import type {
 } from '../shared/types';
 import {
   downloadDataUrl,
+  downloadProtectedArchive,
   exportTemplateAsXlsx,
   exportWorkbookXlsx,
   parseTemplateFromXlsxFile,
@@ -58,12 +62,20 @@ import {
   formatNum,
   TREASURY_TYPE_LABELS,
 } from '../utils/formatters';
+import {
+  downloadProductsImportTemplate,
+  ProductImportWorkspace,
+} from './inventory/ProductImportWorkspace';
 import { TemplateSheetPreview } from './PrintDocuments';
+import { PWAInstallButton } from './PWAInstallButton';
 import type { ServerConfigTab } from './ServerConfigModal';
 import { SearchableSelect } from './ui/SearchableSelect';
+import { AppearanceSettingsTab } from './settings/AppearanceSettingsTab';
+import type { AppFontScale, AppThemeId } from '../utils/themes';
 
 type SettingsTabId =
   | 'store_activity'
+  | 'appearance'
   | 'pos_policies'
   | 'treasuries'
   | 'templates'
@@ -72,6 +84,68 @@ type SettingsTabId =
   | 'server_license';
 
 type ImportEntity = 'products' | 'customers' | 'suppliers' | 'expenses';
+
+const NON_PROD_FIELD_SPECS: Record<
+  Exclude<ImportEntity, 'products'>,
+  Array<{ key: string; label: string; aliases: string[] }>
+> = {
+  customers: [
+    { key: 'name', label: 'الاسم / العميل *', aliases: ['name', 'الاسم', 'اسم العميل', 'العميل'] },
+    { key: 'phone', label: 'رقم الهاتف', aliases: ['phone', 'الهاتف', 'رقم الهاتف', 'الموبايل'] },
+    {
+      key: 'openingBalance',
+      label: 'الرصيد الافتتاحي',
+      aliases: [
+        'openingbalance',
+        'الرصيد الافتتاحي',
+        'رصيد أول المدة',
+        'رصيد اول المدة',
+        'رصيد سابق',
+        'المديونية الحالية',
+        'الرصيد المستحق',
+      ],
+    },
+    { key: 'creditLimit', label: 'الحد الائتماني', aliases: ['creditlimit', 'الحد الائتماني'] },
+    { key: 'defaultPriceTier', label: 'شريحة التسعير', aliases: ['defaultpricetier', 'شريحة التسعير', 'السعر الافتراضي'] },
+    { key: 'defaultDiscountPercent', label: 'الخصم %', aliases: ['defaultdiscountpercent', 'نسبة الخصم الافتراضية', 'الخصم %'] },
+    { key: 'notes', label: 'ملاحظات', aliases: ['notes', 'ملاحظات'] },
+  ],
+  suppliers: [
+    { key: 'name', label: 'الاسم / المورد *', aliases: ['name', 'الاسم', 'اسم المورد', 'المورد'] },
+    { key: 'phone', label: 'رقم الهاتف', aliases: ['phone', 'الهاتف', 'رقم الهاتف', 'الموبايل'] },
+    { key: 'category', label: 'النشاط / التخصص', aliases: ['category', 'النشاط / التخصص', 'القسم', 'التخصص'] },
+    {
+      key: 'openingBalance',
+      label: 'الرصيد الافتتاحي',
+      aliases: [
+        'openingbalance',
+        'الرصيد الافتتاحي',
+        'رصيد أول المدة',
+        'رصيد اول المدة',
+        'رصيد سابق',
+        'المستحقات الآجلة',
+      ],
+    },
+    { key: 'notes', label: 'ملاحظات', aliases: ['notes', 'ملاحظات'] },
+  ],
+  expenses: [
+    { key: 'title', label: 'البيان *', aliases: ['title', 'البيان', 'اسم المصروف', 'الوصف'] },
+    { key: 'category', label: 'الفئة', aliases: ['category', 'الفئة', 'التصنيف'] },
+    { key: 'amount', label: 'المبلغ *', aliases: ['amount', 'المبلغ', 'القيمة'] },
+    { key: 'paymentSource', label: 'جهة الصرف', aliases: ['paymentsource', 'جهة الصرف', 'مصدر الدفع'] },
+    { key: 'notes', label: 'ملاحظات', aliases: ['notes', 'ملاحظات'] },
+  ],
+};
+
+function getExcelColLetter(index: number): string {
+  let n = index;
+  let res = '';
+  while (n >= 0) {
+    res = String.fromCharCode((n % 26) + 65) + res;
+    n = Math.floor(n / 26) - 1;
+  }
+  return res;
+}
 
 interface SettingsAndDataViewProps {
   settings: StoreSettings;
@@ -82,6 +156,7 @@ interface SettingsAndDataViewProps {
   paymentConfig: PaymentGatewayConfig;
   license: LicenseStatus;
   serverUrl: string;
+  authToken?: string;
   products: Product[];
   allProducts: Product[];
   customers: Customer[];
@@ -91,11 +166,19 @@ interface SettingsAndDataViewProps {
   canManageSettings: boolean;
   canManagePayments: boolean;
   canManageDataXlsx: boolean;
+  canManageSecurity?: boolean;
   canViewProfits: boolean;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
   onMutated: (msg: string) => void;
   onOpenServerConfig: (tab?: ServerConfigTab) => void;
+  onOpenSetupWizard?: (mode: 'empty_only' | 'new_instance_setup') => void;
   requestedSubTab?: { tab: SettingsTabId; seq: number } | null;
+  appTheme?: AppThemeId;
+  fontScale?: AppFontScale;
+  darkMode?: boolean;
+  onSelectTheme?: (themeId: AppThemeId) => void;
+  onChangeFontScale?: (scale: AppFontScale) => void;
+  onToggleDark?: () => void;
 }
 
 const PRINT_STYLES: Array<{ value: PrintTemplateStyle; label: string }> = [
@@ -116,6 +199,7 @@ export function SettingsAndDataView({
   paymentConfig,
   license,
   serverUrl,
+  authToken,
   products,
   allProducts,
   customers,
@@ -124,11 +208,19 @@ export function SettingsAndDataView({
   canManageSettings,
   canManagePayments,
   canManageDataXlsx,
+  canManageSecurity = false,
   canViewProfits,
   apiFetch,
   onMutated,
   onOpenServerConfig,
+  onOpenSetupWizard,
   requestedSubTab,
+  appTheme = 'emerald_modern',
+  fontScale = 'standard',
+  darkMode = false,
+  onSelectTheme,
+  onChangeFontScale,
+  onToggleDark,
 }: SettingsAndDataViewProps) {
   const [activeTab, setActiveTab] = useState<SettingsTabId>('store_activity');
 
@@ -230,9 +322,12 @@ export function SettingsAndDataView({
   // Tab 6: XLSX Data Hub + JSON Backup/Restore
   const [importEntity, setImportEntity] = useState<ImportEntity>('products');
   const [parsedSheets, setParsedSheets] = useState<Record<string, Array<Record<string, unknown>>>>({});
+  const [parsedSheetHeaders, setParsedSheetHeaders] = useState<Record<string, string[]>>({});
   const [parsedSheetNames, setParsedSheetNames] = useState<string[]>([]);
   const [selectedSheetName, setSelectedSheetName] = useState<string>('');
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [nonProdPreviewLimit, setNonProdPreviewLimit] = useState<'25' | '50' | 'all'>('50');
+  const [nonProdColMap, setNonProdColMap] = useState<Record<string, string>>({});
   const [importSummary, setImportSummary] = useState<DataImportSummary | null>(null);
   const [importingXlsx, setImportingXlsx] = useState(false);
   const [confirmRestorePayload, setConfirmRestorePayload] = useState<{
@@ -504,6 +599,7 @@ export function SettingsAndDataView({
 
   // Handlers: Full System XLSX Export / Import & JSON Backup
   const handleExportAllSystemXlsx = () => {
+    const supplierNameById = new Map(suppliers.map((s) => [s.id, s.name]));
     exportWorkbookXlsx(`tajirpro-all-data-${new Date().toISOString().slice(0, 10)}.xlsx`, [
       {
         name: 'البضاعة والمخزون',
@@ -515,11 +611,14 @@ export function SettingsAndDataView({
           'القسم',
           'الوحدة',
           'المقاس / الصفة',
-          ...(canViewProfits ? ['سعر التكلفة'] : []),
-          'سعر البيع',
+          ...(canViewProfits ? ['سعر الشراء (التكلفة)'] : []),
+          'سعر البيع (قطاعي)',
+          'سعر نصف الجملة',
+          'سعر الجملة',
           'الكمية',
           'حد الطلب',
           'الحد الأقصى',
+          'المورد',
           'النشاط',
         ],
         rows: allProducts.map((p) => [
@@ -532,18 +631,22 @@ export function SettingsAndDataView({
           p.attributeValue,
           ...(canViewProfits ? [p.currentCostPrice] : []),
           p.currentSalePrice,
+          p.halfWholesalePrice ?? p.currentSalePrice,
+          p.wholesalePrice ?? p.currentSalePrice,
           p.stockQty,
           p.minStockAlert,
           p.maxStockLimit,
+          p.supplierId ? supplierNameById.get(p.supplierId) || '' : '',
           p.activityId,
         ]),
       },
       {
         name: 'العملاء',
-        headers: ['الاسم', 'رقم الهاتف', 'المديونية الحالية', 'إجمالي المشتريات', 'الحد الائتماني', 'ملاحظات'],
+        headers: ['الاسم', 'رقم الهاتف', 'الرصيد الافتتاحي', 'المديونية الحالية', 'إجمالي المشتريات', 'الحد الائتماني', 'ملاحظات'],
         rows: customers.map((c) => [
           c.name,
           c.phone,
+          c.openingBalance ?? 0,
           c.balanceDue,
           c.totalPurchases,
           c.creditLimit || 0,
@@ -552,8 +655,8 @@ export function SettingsAndDataView({
       },
       {
         name: 'الموردين',
-        headers: ['الاسم', 'رقم الهاتف', 'النشاط / التخصص', 'المستحقات الآجلة', 'ملاحظات'],
-        rows: suppliers.map((s) => [s.name, s.phone, s.category, s.balanceDue, s.notes || '']),
+        headers: ['الاسم', 'رقم الهاتف', 'النشاط / التخصص', 'الرصيد الافتتاحي', 'المستحقات الآجلة', 'ملاحظات'],
+        rows: suppliers.map((s) => [s.name, s.phone, s.category, s.openingBalance ?? 0, s.balanceDue, s.notes || '']),
       },
       {
         name: 'المصروفات',
@@ -586,74 +689,68 @@ export function SettingsAndDataView({
 
   const handleDownloadEntityXlsx = (entity: ImportEntity, templateOnly: boolean) => {
     if (entity === 'products') {
-      exportWorkbookXlsx(templateOnly ? 'template-products-import.xlsx' : 'export-products.xlsx', [
-        {
-          name: 'البضاعة',
-          headers: [
-            'الباركود',
-            'الكود',
-            'الاسم',
-            'القسم',
-            'الوحدة',
-            'المقاس / الصفة',
-            'سعر التكلفة',
-            'سعر البيع',
-            'الكمية',
-            'حد الطلب',
-            'الحد الأقصى',
-            'النشاط',
-          ],
-          rows: templateOnly
-            ? [
-                [
-                  '622100009901',
-                  'NEW-01',
-                  'صنف تجريبي جديد',
-                  activeActivity.categories[0] || 'عام',
-                  activeActivity.defaultUnits[0] || 'قطعة',
-                  '',
-                  100,
-                  135,
-                  25,
-                  5,
-                  100,
-                  settings.activityId,
-                ],
-              ]
-            : products.map((p) => [
-                p.barcode,
-                p.sku,
-                p.name,
-                p.category,
-                p.unit,
-                p.attributeValue,
-                canViewProfits ? p.currentCostPrice : 0,
-                p.currentSalePrice,
-                p.stockQty,
-                p.minStockAlert,
-                p.maxStockLimit,
-                p.activityId,
-              ]),
-        },
-      ]);
+      if (templateOnly) {
+        downloadProductsImportTemplate(activeActivity, settings);
+      } else {
+        const supplierNameById = new Map(suppliers.map((s) => [s.id, s.name]));
+        exportWorkbookXlsx('export-products.xlsx', [
+          {
+            name: 'البضاعة',
+            headers: [
+              'الباركود',
+              'الكود',
+              'الاسم',
+              'القسم',
+              'الوحدة',
+              'المقاس / الصفة',
+              ...(canViewProfits ? ['سعر الشراء (التكلفة)'] : []),
+              'سعر البيع (قطاعي)',
+              'سعر نصف الجملة',
+              'سعر الجملة',
+              'الكمية',
+              'حد الطلب',
+              'الحد الأقصى',
+              'المورد',
+              'النشاط',
+            ],
+            rows: products.map((p) => [
+              p.barcode,
+              p.sku,
+              p.name,
+              p.category,
+              p.unit,
+              p.attributeValue,
+              ...(canViewProfits ? [p.currentCostPrice] : []),
+              p.currentSalePrice,
+              p.halfWholesalePrice ?? p.currentSalePrice,
+              p.wholesalePrice ?? p.currentSalePrice,
+              p.stockQty,
+              p.minStockAlert,
+              p.maxStockLimit,
+              p.supplierId ? supplierNameById.get(p.supplierId) || '' : '',
+              p.activityId,
+            ]),
+          },
+        ]);
+      }
     } else if (entity === 'customers') {
       exportWorkbookXlsx(templateOnly ? 'template-customers-import.xlsx' : 'export-customers.xlsx', [
         {
           name: 'العملاء',
-          headers: ['الاسم', 'رقم الهاتف', 'الحد الائتماني', 'ملاحظات'],
+          headers: ['الاسم', 'رقم الهاتف', 'الرصيد الافتتاحي', 'الحد الائتماني', 'ملاحظات'],
           rows: templateOnly
-            ? [['شركة النور للتجارة', '01099887766', 10000, 'عميل جملة']]
-            : customers.map((c) => [c.name, c.phone, c.creditLimit || 0, c.notes || '']),
+            ? [['شركة النور للتجارة', '01099887766', 1500, 10000, 'عميل جملة']]
+            : customers.map((c) => [c.name, c.phone, c.openingBalance ?? 0, c.creditLimit || 0, c.notes || '']),
         },
       ]);
     } else if (entity === 'suppliers') {
       exportWorkbookXlsx(templateOnly ? 'template-suppliers-import.xlsx' : 'export-suppliers.xlsx', [
         {
           name: 'الموردين',
-          headers: ['الاسم', 'رقم الهاتف', 'النشاط / التخصص', 'ملاحظات'],
+          headers: ['الاسم', 'رقم الهاتف', 'النشاط / التخصص', 'الرصيد الافتتاحي', 'ملاحظات'],
           rows: templateOnly
-            ? [['مؤسسة السلام للتوريدات', '01122334455', 'توريد عام', 'توريد أسبوعي']]
-            : suppliers.map((s) => [s.name, s.phone, s.category, s.notes || '']),
+            ? [['مؤسسة السلام للتوريدات', '01122334455', 'توريد عام', 2500, 'توريد أسبوعي']]
+            : suppliers.map((s) => [s.name, s.phone, s.category, s.openingBalance ?? 0, s.notes || '']),
         },
       ]);
     } else {
@@ -681,6 +778,7 @@ export function SettingsAndDataView({
     try {
       const parsed = await parseXlsxFile(file);
       setParsedSheets(parsed.sheets);
+      setParsedSheetHeaders(parsed.sheetHeaders || {});
       setParsedSheetNames(parsed.sheetNames);
       setSelectedSheetName(parsed.sheetNames[0] || '');
       setUploadedFileName(file.name);
@@ -695,18 +793,76 @@ export function SettingsAndDataView({
   );
 
   const previewKeys = useMemo(() => {
-    const first = activeImportRows[0];
-    return first ? Object.keys(first).slice(0, 7) : [];
-  }, [activeImportRows]);
+    const explicit = selectedSheetName ? parsedSheetHeaders[selectedSheetName] : undefined;
+    if (explicit && explicit.length > 0) return explicit;
+    const keySet = new Set<string>();
+    for (const row of activeImportRows) {
+      for (const k of Object.keys(row)) keySet.add(k);
+    }
+    return Array.from(keySet);
+  }, [activeImportRows, parsedSheetHeaders, selectedSheetName]);
+
+  const visibleNonProdRows = useMemo(() => {
+    if (nonProdPreviewLimit === 'all') return activeImportRows;
+    const limit = Number(nonProdPreviewLimit) || 50;
+    return activeImportRows.slice(0, limit);
+  }, [activeImportRows, nonProdPreviewLimit]);
+
+  useEffect(() => {
+    if (importEntity === 'products' || previewKeys.length === 0) return;
+    const specs = NON_PROD_FIELD_SPECS[importEntity];
+    const nextMap: Record<string, string> = {};
+    const usedFields = new Set<string>();
+    for (const hdr of previewKeys) {
+      const norm = hdr.trim().toLowerCase();
+      const matched = specs.find(
+        (s) => !usedFields.has(s.key) && s.aliases.some((a) => a.toLowerCase() === norm)
+      );
+      if (matched) {
+        nextMap[hdr] = matched.key;
+        usedFields.add(matched.key);
+      } else {
+        nextMap[hdr] = '';
+      }
+    }
+    setNonProdColMap(nextMap);
+  }, [importEntity, previewKeys]);
+
+  const handleAssignNonProdHeader = (hdr: string, fieldKey: string) => {
+    setNonProdColMap((prev) => {
+      const next = { ...prev };
+      if (fieldKey) {
+        for (const k of Object.keys(next)) {
+          if (next[k] === fieldKey) next[k] = '';
+        }
+      }
+      next[hdr] = fieldKey;
+      return next;
+    });
+  };
 
   const handleRunXlsxImport = async () => {
-    if (!canManageDataXlsx || activeImportRows.length === 0) return;
+    if (!canManageDataXlsx || activeImportRows.length === 0 || importEntity === 'products') return;
     setImportingXlsx(true);
     setErrMsg(null);
     try {
+      const hasCustomMapping = Object.values(nonProdColMap).some((v) => Boolean(v));
+      const payloadRows = hasCustomMapping
+        ? activeImportRows.map((row) => {
+            const mapped: Record<string, unknown> = {};
+            for (const hdr of previewKeys) {
+              const targetKey = nonProdColMap[hdr];
+              if (targetKey) {
+                mapped[targetKey] = row[hdr];
+              }
+            }
+            return mapped;
+          })
+        : activeImportRows;
+
       const summary = await apiFetch<DataImportSummary>(`/api/data/import/${importEntity}`, {
         method: 'POST',
-        body: JSON.stringify({ rows: activeImportRows }),
+        body: JSON.stringify({ rows: payloadRows }),
       });
       setImportSummary(summary);
       onMutated(
@@ -774,6 +930,7 @@ export function SettingsAndDataView({
 
   const tabs: Array<{ id: SettingsTabId; label: string; icon: typeof Store; badge?: string }> = [
     { id: 'store_activity', label: 'المنشأة والنشاط', icon: Store },
+    { id: 'appearance', label: 'المظهر والثيمات', icon: Palette },
     { id: 'pos_policies', label: 'الكاشير والطباعة الافتراضية', icon: Sliders },
     { id: 'treasuries', label: 'الخزائن والتحصيل', icon: Vault, badge: String(treasuries.length) },
     {
@@ -876,7 +1033,7 @@ export function SettingsAndDataView({
                     disabled={!canManageSettings}
                     value={storeDraft.storeName}
                     onChange={(e) => setStoreDraft({ ...storeDraft, storeName: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
                 <div>
@@ -888,7 +1045,7 @@ export function SettingsAndDataView({
                     disabled={!canManageSettings}
                     value={storeDraft.phone}
                     onChange={(e) => setStoreDraft({ ...storeDraft, phone: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -900,7 +1057,7 @@ export function SettingsAndDataView({
                     disabled={!canManageSettings}
                     value={storeDraft.address}
                     onChange={(e) => setStoreDraft({ ...storeDraft, address: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
                 <div>
@@ -912,7 +1069,7 @@ export function SettingsAndDataView({
                     disabled={!canManageSettings}
                     value={storeDraft.taxNumber}
                     onChange={(e) => setStoreDraft({ ...storeDraft, taxNumber: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
                 <div>
@@ -927,7 +1084,7 @@ export function SettingsAndDataView({
                     disabled={!canManageSettings}
                     value={storeDraft.vatPercent}
                     onChange={(e) => setStoreDraft({ ...storeDraft, vatPercent: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -939,56 +1096,71 @@ export function SettingsAndDataView({
                     disabled={!canManageSettings}
                     value={storeDraft.receiptFooter}
                     onChange={(e) => setStoreDraft({ ...storeDraft, receiptFooter: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 space-y-3">
+            <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 space-y-4">
               <div className="border-b border-slate-100 pb-3 dark:border-slate-800">
-                <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                  تكييف النشاط التجاري (الكتالوج والوحدات)
-                </h2>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  يحدد أقسام المخزون والوحدات الافتراضية والسمات الإضافية (مقاسات / تواريخ / ضمان).
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                    النشاط التجاري لقاعدة البيانات
+                  </h2>
+                  <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                    <Lock className="h-3 w-3" />
+                    <span>مقفل بعد التأسيس</span>
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  يتم اختيار نوع النشاط مرة واحدة فقط عند إنشاء قاعدة البيانات لضمان اتساق الوحدات والأقسام والمخزون.
                 </p>
               </div>
-              <div className="space-y-2">
-                {activities.map((act) => {
-                  const selected = storeDraft.activityId === act.id;
-                  return (
-                    <button
-                      key={act.id}
-                      type="button"
-                      disabled={!canManageSettings}
-                      onClick={() => setStoreDraft({ ...storeDraft, activityId: act.id })}
-                      className={`w-full rounded-lg border p-3 text-right transition-colors disabled:opacity-60 ${
-                        selected
-                          ? 'border-emerald-600 bg-emerald-50/70 dark:border-emerald-500 dark:bg-emerald-950/30'
-                          : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">
-                          {act.nameAr}
-                        </span>
-                        {selected && (
-                          <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                            نشط حالياً
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        {act.subtitleAr}
-                      </div>
-                      <div className="mt-1.5 text-[10px] text-slate-400">
-                        الوحدات: {act.defaultUnits.join(' · ')}
-                      </div>
-                    </button>
-                  );
-                })}
+
+              <div className="rounded-xl border border-emerald-500/60 bg-emerald-50/70 p-4 dark:border-emerald-600/50 dark:bg-emerald-950/30 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-slate-900 dark:text-white">
+                    {activeActivity.nameAr}
+                  </span>
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                    نشط ومثبت
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  {activeActivity.subtitleAr}
+                </p>
+                <div className="pt-1 text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
+                  <div>
+                    الأقسام الافتراضية:{' '}
+                    <span className="font-semibold">{activeActivity.categories.join(' · ')}</span>
+                  </div>
+                  <div>
+                    الوحدات:{' '}
+                    <span className="font-semibold">{activeActivity.defaultUnits.join(' · ')}</span>
+                  </div>
+                  <div>
+                    السمة الإضافية:{' '}
+                    <span className="font-semibold">{activeActivity.attributeLabelAr}</span>
+                  </div>
+                </div>
               </div>
+
+              {onOpenSetupWizard && canManageSecurity && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/50 space-y-2">
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    لإنشاء متجر جديد بنشاط آخر أو إضافة نشاط مخصص غير موجود بالقائمة، استخدم معالج تأسيس قاعدة بيانات جديدة:
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenSetupWizard('new_instance_setup')}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-600 bg-white px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 dark:bg-slate-900 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>تأسيس قاعدة بيانات جديدة بنشاط مختلف أو مخصص</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1005,6 +1177,18 @@ export function SettingsAndDataView({
             </div>
           )}
         </form>
+      )}
+
+      {/* TAB 1B: Appearance & Preset Themes */}
+      {activeTab === 'appearance' && onSelectTheme && onChangeFontScale && onToggleDark && (
+        <AppearanceSettingsTab
+          appTheme={appTheme}
+          fontScale={fontScale}
+          darkMode={darkMode}
+          onSelectTheme={onSelectTheme}
+          onChangeFontScale={onChangeFontScale}
+          onToggleDark={onToggleDark}
+        />
       )}
 
       {/* TAB 2: POS, Security Policies & Default Print Template Settings */}
@@ -1076,7 +1260,7 @@ export function SettingsAndDataView({
                         },
                       })
                     }
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
                     <option value="thermal_80mm">إيصال حراري 80mm</option>
                     <option value="a4">مستند رسمي A4</option>
@@ -1098,7 +1282,7 @@ export function SettingsAndDataView({
                         },
                       })
                     }
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
                     {PRINT_STYLES.map((st) => (
                       <option key={st.value} value={st.value}>
@@ -1125,9 +1309,9 @@ export function SettingsAndDataView({
                           },
                         })
                       }
-                      className="h-9 w-12 rounded border border-slate-200 bg-white p-0.5 dark:border-slate-700"
+                      className="h-9 w-12 rounded border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-950"
                     />
-                    <span className="font-mono-num text-xs text-slate-500" dir="ltr">
+                    <span className="font-mono-num text-xs text-slate-500 dark:text-slate-400" dir="ltr">
                       {storeDraft.printTemplate.accentColor}
                     </span>
                   </div>
@@ -1150,7 +1334,7 @@ export function SettingsAndDataView({
                       })
                     }
                     placeholder="مثال: أهلاً بكم — خدمة التوصيل متاحة"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
@@ -1224,7 +1408,7 @@ export function SettingsAndDataView({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
               <div>
-                <label className="block font-semibold mb-1">كل كام ج.م يمنح نقطة واحدة</label>
+                <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">كل كام ج.م يمنح نقطة واحدة</label>
                 <input
                   type="number"
                   min={1}
@@ -1240,11 +1424,11 @@ export function SettingsAndDataView({
                       },
                     })
                   }
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">قيمة النقطة عند الاستبدال (ج.م)</label>
+                <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">قيمة النقطة عند الاستبدال (ج.م)</label>
                 <input
                   type="number"
                   min={0.05}
@@ -1260,11 +1444,11 @@ export function SettingsAndDataView({
                       },
                     })
                   }
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">الحد الأدنى للنقاط للاستبدال</label>
+                <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">الحد الأدنى للنقاط للاستبدال</label>
                 <input
                   type="number"
                   min={1}
@@ -1280,7 +1464,7 @@ export function SettingsAndDataView({
                       },
                     })
                   }
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -1559,7 +1743,7 @@ export function SettingsAndDataView({
                     onChange={(e) =>
                       setTemplateDraft({ ...templateDraft, headerTitle: e.target.value })
                     }
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
                 <div>
@@ -1573,7 +1757,7 @@ export function SettingsAndDataView({
                     onChange={(e) =>
                       setTemplateDraft({ ...templateDraft, headerSubtitle: e.target.value })
                     }
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
                 <div>
@@ -1589,7 +1773,7 @@ export function SettingsAndDataView({
                         paperSize: e.target.value as 'a4' | 'thermal_80mm',
                       })
                     }
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
                     <option value="a4">صفحة A4</option>
                     <option value="thermal_80mm">حراري 80mm</option>
@@ -1609,7 +1793,7 @@ export function SettingsAndDataView({
                           style: e.target.value as PrintTemplateStyle,
                         })
                       }
-                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                     >
                       {PRINT_STYLES.map((st) => (
                         <option key={st.value} value={st.value}>
@@ -1624,7 +1808,7 @@ export function SettingsAndDataView({
                       onChange={(e) =>
                         setTemplateDraft({ ...templateDraft, accentColor: e.target.value })
                       }
-                      className="h-8 w-10 rounded border border-slate-200 bg-white p-0.5 dark:border-slate-700"
+                      className="h-8 w-10 rounded border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-950"
                     />
                   </div>
                 </div>
@@ -1639,7 +1823,7 @@ export function SettingsAndDataView({
                     onChange={(e) =>
                       setTemplateDraft({ ...templateDraft, footerNote: e.target.value })
                     }
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
@@ -1702,7 +1886,7 @@ export function SettingsAndDataView({
                           next[idx] = { ...col, label: e.target.value };
                           setTemplateDraft({ ...templateDraft, columns: next });
                         }}
-                        className="col-span-7 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-900"
+                        className="col-span-7 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                       />
                       <div className="col-span-4 flex items-center gap-1">
                         <input
@@ -1716,7 +1900,7 @@ export function SettingsAndDataView({
                             next[idx] = { ...col, widthPercent: Number(e.target.value) || 15 };
                             setTemplateDraft({ ...templateDraft, columns: next });
                           }}
-                          className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 font-mono-num text-[11px] dark:border-slate-700 dark:bg-slate-900"
+                          className="w-full rounded border border-slate-200 bg-white px-1.5 py-1 font-mono-num text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                         />
                         <span className="text-[10px] text-slate-400">%</span>
                       </div>
@@ -1893,7 +2077,7 @@ export function SettingsAndDataView({
                   value={payDraft.instapayIpa}
                   onChange={(e) => setPayDraft({ ...payDraft, instapayIpa: e.target.value })}
                   dir="ltr"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -1923,7 +2107,7 @@ export function SettingsAndDataView({
                     setPayDraft({ ...payDraft, vodafoneCashNumber: e.target.value })
                   }
                   dir="ltr"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -1956,7 +2140,7 @@ export function SettingsAndDataView({
                       setPayDraft({ ...payDraft, paymobIntegrationId: e.target.value })
                     }
                     dir="ltr"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
                 <div>
@@ -1977,7 +2161,7 @@ export function SettingsAndDataView({
                       })
                     }
                     dir="ltr"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
@@ -2008,7 +2192,7 @@ export function SettingsAndDataView({
                     setPayDraft({ ...payDraft, fawryMerchantCode: e.target.value })
                   }
                   dir="ltr"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -2063,8 +2247,66 @@ export function SettingsAndDataView({
                   <Download className="h-4 w-4 text-emerald-600" />
                   <span>تنزيل نسخة Nuxt + Prisma + MySQL لـ Vercel (ZIP)</span>
                 </a>
+                <a
+                  href={`${serverUrl ? serverUrl.replace(/\/+$/, '') : ''}/api/download/windows7-project.zip`}
+                  download="tajirpro-windows7.zip"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-4 py-2 text-xs font-bold text-sky-900 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200 whitespace-nowrap"
+                >
+                  <Download className="h-4 w-4 text-sky-600" />
+                  <span>نسخة Windows 7 (Node 12/13) (ZIP)</span>
+                </a>
               </div>
             </div>
+          </div>
+
+          {/* Desktop App Launcher (PWA / Standalone App Window) & Empty Wipe / New System Setup */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-5 dark:border-sky-900/50 dark:bg-sky-950/20 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                  فتح وتشغيل النظام كبرنامج سطح مكتب مستقل
+                </div>
+                <PWAInstallButton />
+              </div>
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                أسرع طريقة: اضغط <strong>تثبيت كبرنامج سطح مكتب</strong> (PWA) أو شغّل{' '}
+                <code dir="ltr" className="font-mono-num font-bold">BUILD-DESKTOP-EXE.bat</code> /{' '}
+                <code dir="ltr" className="font-mono-num font-bold">OPEN-DESKTOP-APP.bat</code> لإنشاء وتشغيل{' '}
+                <code dir="ltr" className="font-mono-num font-bold">TajirPro.exe</code> بنسخة واحدة فقط (خادم واحد ونافذة مستقلة على سطح المكتب).
+              </p>
+            </div>
+
+            {onOpenSetupWizard && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-5 dark:border-rose-900/50 dark:bg-rose-950/20 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Trash2 className="h-4 w-4 text-rose-600" />
+                  <span>مسح البيانات وإنشاء نسخة نظام جديدة</span>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  إعادة قاعدة البيانات لنسخة فارغة تماماً بدون أي بيانات تجريبية، أو بدء معالج إعداد متجر جديد من الصفر مع حفظ أرشيف احتياطي قبل المسح.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!canManageSecurity}
+                    onClick={() => onOpenSetupWizard('empty_only')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:bg-slate-900 dark:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>مسح البيانات (نسخة فارغة)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canManageSecurity}
+                    onClick={() => onOpenSetupWizard('new_instance_setup')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>إنشاء نسخة جديدة وبدء إعداد النظام</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Quick Full Workbook Export + Backup */}
@@ -2194,19 +2436,13 @@ export function SettingsAndDataView({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
               <div>
                 <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                  معالج الاستيراد الجماعي من Excel (.xlsx)
+                  معالج الاستيراد وتخصيص الأعمدة من Excel / CSV
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  اختر القسم ثم ارفع ملف Excel؛ يتم مطابقة الأصناف بالباركود أو الكود وتحديث الموجود وإضافة الجديد تلقائياً.
+                  اختر القسم لربط الأعمدة يدوياً أو تلقائياً (سعر الشراء، البيع قطاعي، نصف الجملة، الجملة، المورد...) مع معاينة جميع البيانات وتعديلها قبل الاعتماد.
                 </p>
               </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 items-end">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  القسم المستهدف للاستيراد
-                </label>
+              <div className="w-full sm:w-72">
                 <SearchableSelect
                   value={importEntity}
                   onChange={(v) => {
@@ -2214,7 +2450,7 @@ export function SettingsAndDataView({
                     setImportSummary(null);
                   }}
                   options={[
-                    { value: 'products', label: 'البضاعة والأصناف والمخزون' },
+                    { value: 'products', label: 'البضاعة والأصناف والأسعار (مخصص)' },
                     { value: 'customers', label: 'بيانات العملاء' },
                     { value: 'suppliers', label: 'بيانات الموردين' },
                     { value: 'expenses', label: 'سجلات المصروفات' },
@@ -2222,115 +2458,212 @@ export function SettingsAndDataView({
                   searchPlaceholder="اختر القسم..."
                 />
               </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  اختيار ملف Excel (.xlsx / .xls)
-                </label>
-                <label
-                  className={`flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-emerald-500 bg-emerald-50/50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 cursor-pointer dark:bg-emerald-950/20 dark:text-emerald-300 ${
-                    !canManageDataXlsx ? 'opacity-50 pointer-events-none' : ''
-                  }`}
-                >
-                  <Upload className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{uploadedFileName || 'اضغط لاختيار ملف Excel...'}</span>
-                  <input
-                    type="file"
-                    accept=".xlsx,.xls"
-                    disabled={!canManageDataXlsx}
-                    onChange={handleChooseImportXlsx}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
-              {parsedSheetNames.length > 1 && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    ورقة العمل (Sheet)
-                  </label>
-                  <select
-                    value={selectedSheetName}
-                    onChange={(e) => setSelectedSheetName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
-                  >
-                    {parsedSheetNames.map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
             </div>
 
-            {activeImportRows.length > 0 && (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span>
-                    تم تحليل <strong className="font-mono-num text-emerald-600">{activeImportRows.length}</strong> صف في ورقة{' '}
-                    <strong>{selectedSheetName}</strong> (عرض أول 8 صفوف للمعاينة):
-                  </span>
-                  <button
-                    type="button"
-                    disabled={!canManageDataXlsx || importingXlsx}
-                    onClick={handleRunXlsxImport}
-                    className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span>
-                      {importingXlsx
-                        ? 'جاري الاستيراد لقاعدة البيانات...'
-                        : `استيراد واعتماد (${activeImportRows.length} صف)`}
-                    </span>
-                  </button>
-                </div>
+            {importEntity === 'products' ? (
+              <ProductImportWorkspace
+                products={allProducts}
+                suppliers={suppliers}
+                activities={activities}
+                activeActivity={activeActivity}
+                settings={settings}
+                canManageDataXlsx={canManageDataXlsx}
+                canViewCosts={canViewProfits}
+                apiFetch={apiFetch}
+                onMutated={onMutated}
+                compactHeader
+              />
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 items-end">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      اختيار ملف Excel / CSV (.xlsx / .xls / .csv)
+                    </label>
+                    <label
+                      className={`flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-emerald-500 bg-emerald-50/50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 cursor-pointer dark:bg-emerald-950/20 dark:text-emerald-300 ${
+                        !canManageDataXlsx ? 'opacity-50 pointer-events-none' : ''
+                      }`}
+                    >
+                      <Upload className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{uploadedFileName || 'اضغط لاختيار ملف Excel أو CSV...'}</span>
+                      <input
+                        type="file"
+                        accept=".xlsx,.xls,.csv"
+                        disabled={!canManageDataXlsx}
+                        onChange={handleChooseImportXlsx}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
 
-                <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
-                  <table className="w-full text-right text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500">
-                      <tr>
-                        {previewKeys.map((k) => (
-                          <th key={k} className="px-3 py-2 font-semibold whitespace-nowrap">
-                            {k}
-                          </th>
+                  {parsedSheetNames.length > 1 && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        ورقة العمل (Sheet)
+                      </label>
+                      <select
+                        value={selectedSheetName}
+                        onChange={(e) => setSelectedSheetName(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      >
+                        {parsedSheetNames.map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
                         ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {activeImportRows.slice(0, 8).map((row, idx) => (
-                        <tr key={idx}>
-                          {previewKeys.map((k) => (
-                            <td key={k} className="px-3 py-2 font-mono-num truncate max-w-[180px]">
-                              {String(row[k] ?? '—')}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </select>
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
 
-            {importSummary && (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs dark:border-emerald-900/50 dark:bg-emerald-950/30 space-y-2">
-                <div className="font-bold text-emerald-800 dark:text-emerald-300">
-                  ملخص نتيجة الاستيراد ({importSummary.entity}):
-                </div>
-                <div className="flex flex-wrap gap-4 font-mono-num">
-                  <span>إضافات جديدة: <strong>{importSummary.inserted}</strong></span>
-                  <span>تحديثات مطابقة: <strong>{importSummary.updated}</strong></span>
-                  <span>صفوف متخطاة: <strong>{importSummary.skipped}</strong></span>
-                </div>
-                {importSummary.errors.length > 0 && (
-                  <ul className="list-disc pr-4 text-rose-700 dark:text-rose-300 space-y-0.5">
-                    {importSummary.errors.slice(0, 6).map((errText, i) => (
-                      <li key={i}>{errText}</li>
-                    ))}
-                  </ul>
+                {activeImportRows.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span>
+                        تم تحليل <strong className="font-mono-num text-emerald-600">{activeImportRows.length}</strong> صف ·{' '}
+                        <strong className="font-mono-num text-emerald-600">{previewKeys.length}</strong> عمود في ورقة{' '}
+                        <strong>{selectedSheetName}</strong> (معاينة كاملة لجميع الأعمدة):
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                          {(['25', '50', 'all'] as const).map((lim) => (
+                            <button
+                              key={lim}
+                              type="button"
+                              onClick={() => setNonProdPreviewLimit(lim)}
+                              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                                nonProdPreviewLimit === lim
+                                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                                  : 'text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              {lim === 'all' ? `الكل (${activeImportRows.length})` : `${lim} صف`}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canManageDataXlsx || importingXlsx}
+                          onClick={handleRunXlsxImport}
+                          className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          <span>
+                            {importingXlsx
+                              ? 'جاري الاستيراد لقاعدة البيانات...'
+                              : `استيراد واعتماد (${activeImportRows.length} صف)`}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="max-h-[460px] overflow-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950">
+                      <table className="w-full text-right text-xs border-collapse">
+                        <thead className="sticky top-0 z-10">
+                          <tr className="bg-slate-200/80 text-slate-600 dark:bg-slate-900 dark:text-slate-400 text-[10px] font-mono-num">
+                            <th className="w-10 border border-slate-300 px-2 py-1 text-center dark:border-slate-700">#</th>
+                            {previewKeys.map((k, colIdx) => {
+                              const assigned = nonProdColMap[k];
+                              return (
+                                <th
+                                  key={`np-letter-${k}-${colIdx}`}
+                                  className={`border border-slate-300 px-2 py-1 text-center font-bold dark:border-slate-700 ${
+                                    assigned
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                      : ''
+                                  }`}
+                                >
+                                  {getExcelColLetter(colIdx)}
+                                </th>
+                              );
+                            })}
+                          </tr>
+                          <tr className="bg-slate-100 text-slate-800 dark:bg-slate-900 dark:text-slate-100">
+                            <th className="border border-slate-300 px-2 py-2 text-center font-mono-num dark:border-slate-700">صف</th>
+                            {previewKeys.map((k, colIdx) => {
+                              const assigned = nonProdColMap[k] || '';
+                              const specs = NON_PROD_FIELD_SPECS[importEntity as Exclude<ImportEntity, 'products'>];
+                              return (
+                                <th
+                                  key={`np-hdr-${k}-${colIdx}`}
+                                  className={`min-w-[155px] border border-slate-300 px-2 py-2 align-top dark:border-slate-700 ${
+                                    assigned ? 'bg-emerald-50/90 dark:bg-emerald-950/35' : ''
+                                  }`}
+                                >
+                                  <div className="space-y-1.5 font-normal">
+                                    <div className="text-[11px] font-bold truncate" title={k}>{k}</div>
+                                    <select
+                                      value={assigned}
+                                      onChange={(e) => handleAssignNonProdHeader(k, e.target.value)}
+                                      className={`w-full rounded border px-1.5 py-1 text-[11px] font-semibold focus:outline-none ${
+                                        assigned
+                                          ? 'border-emerald-500 bg-white text-emerald-800 dark:border-emerald-600 dark:bg-slate-950 dark:text-emerald-300'
+                                          : 'border-slate-300 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400'
+                                      }`}
+                                    >
+                                      <option value="">— تجاهل العمود —</option>
+                                      {specs.map((sp) => (
+                                        <option key={sp.key} value={sp.key}>
+                                          {sp.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </th>
+                              );
+                            })}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {visibleNonProdRows.map((row, idx) => (
+                            <tr key={idx} className="hover:bg-sky-50/40 dark:hover:bg-slate-800/40">
+                              <td className="border border-slate-200 bg-slate-100 px-2 py-1.5 text-center font-mono-num text-[11px] font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-900">
+                                {idx + 1}
+                              </td>
+                              {previewKeys.map((k, colIdx) => {
+                                const assigned = nonProdColMap[k];
+                                return (
+                                  <td
+                                    key={`np-c-${idx}-${colIdx}`}
+                                    className={`border border-slate-200 px-2.5 py-1.5 font-mono-num whitespace-nowrap dark:border-slate-800 ${
+                                      assigned ? 'bg-emerald-50/20 dark:bg-emerald-950/10' : ''
+                                    }`}
+                                  >
+                                    {row[k] !== undefined && row[k] !== null && String(row[k]).trim() !== ''
+                                      ? String(row[k])
+                                      : '—'}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                 )}
-              </div>
+
+                {importSummary && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs dark:border-emerald-900/50 dark:bg-emerald-950/30 space-y-2">
+                    <div className="font-bold text-emerald-800 dark:text-emerald-300">
+                      ملخص نتيجة الاستيراد ({importSummary.entity}):
+                    </div>
+                    <div className="flex flex-wrap gap-4 font-mono-num">
+                      <span>إضافات جديدة: <strong>{importSummary.inserted}</strong></span>
+                      <span>تحديثات مطابقة: <strong>{importSummary.updated}</strong></span>
+                      <span>صفوف متخطاة: <strong>{importSummary.skipped}</strong></span>
+                    </div>
+                    {importSummary.errors.length > 0 && (
+                      <ul className="list-disc pr-4 text-rose-700 dark:text-rose-300 space-y-0.5">
+                        {importSummary.errors.slice(0, 6).map((errText, i) => (
+                          <li key={i}>{errText}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -2430,32 +2763,63 @@ export function SettingsAndDataView({
             </button>
           </div>
 
-          <div className="md:col-span-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-slate-700 dark:text-slate-200">
-              <div className="font-bold">تنزيل الكود المصدري والتشغيل التلقائي بنقرة واحدة</div>
-              <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                يدعم التشغيل التلقائي عبر START-WINDOWS.bat و START-MAC-LINUX.command مع نسخة Nuxt المحدّثة الجاهزة لـ Vercel.
+          {canManageSecurity && (
+            <div className="md:col-span-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-700 dark:text-slate-200">
+                <div className="font-bold">تنزيل الكود المصدري والتشغيل التلقائي بنقرة واحدة (للمالك فقط)</div>
+                <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  يدعم التشغيل التلقائي عبر START-WINDOWS.bat و START-MAC-LINUX.command مع نسخة Nuxt المحدّثة الجاهزة لـ Vercel.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void downloadProtectedArchive(
+                      serverUrl,
+                      '/api/download/full-project.zip',
+                      'tajirpro-full-project.zip',
+                      authToken
+                    ).catch((err) => onMutated(err instanceof Error ? err.message : 'تعذر تنزيل المشروع'))
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>المشروع الكامل (ZIP)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void downloadProtectedArchive(
+                      serverUrl,
+                      '/api/download/nuxt-project.zip',
+                      'tajirpro-nuxt-prisma-mysql.zip',
+                      authToken
+                    ).catch((err) => onMutated(err instanceof Error ? err.message : 'تعذر تنزيل نسخة Nuxt'))
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>نسخة Nuxt + MySQL لـ Vercel (ZIP)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void downloadProtectedArchive(
+                      serverUrl,
+                      '/api/download/windows7-project.zip',
+                      'tajirpro-windows7.zip',
+                      authToken
+                    ).catch((err) => onMutated(err instanceof Error ? err.message : 'تعذر تنزيل نسخة Windows 7'))
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-900 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5 text-sky-600" />
+                  <span>نسخة Windows 7 (ZIP)</span>
+                </button>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={`${serverUrl ? serverUrl.replace(/\/+$/, '') : ''}/api/download/full-project.zip`}
-                download="tajirpro-full-project.zip"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>المشروع الكامل (ZIP)</span>
-              </a>
-              <a
-                href={`${serverUrl ? serverUrl.replace(/\/+$/, '') : ''}/api/download/nuxt-project.zip`}
-                download="tajirpro-nuxt-prisma-mysql.zip"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5 text-emerald-600" />
-                <span>نسخة Nuxt + MySQL لـ Vercel (ZIP)</span>
-              </a>
-            </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -2490,7 +2854,7 @@ export function SettingsAndDataView({
                 value={treasuryForm.name}
                 onChange={(e) => setTreasuryForm({ ...treasuryForm, name: e.target.value })}
                 placeholder="مثال: خزينة الكاشير الرئيسية / إنستا باي / فودافون كاش"
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
@@ -2504,7 +2868,7 @@ export function SettingsAndDataView({
                   onChange={(e) =>
                     setTreasuryForm({ ...treasuryForm, type: e.target.value as TreasuryType })
                   }
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
                   {TREASURY_TYPES.map((tp) => (
                     <option key={tp} value={tp}>
@@ -2524,7 +2888,7 @@ export function SettingsAndDataView({
                   onChange={(e) =>
                     setTreasuryForm({ ...treasuryForm, currentBalance: e.target.value })
                   }
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -2540,7 +2904,7 @@ export function SettingsAndDataView({
                   setTreasuryForm({ ...treasuryForm, accountNumber: e.target.value })
                 }
                 dir="ltr"
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
@@ -2552,12 +2916,12 @@ export function SettingsAndDataView({
                 type="text"
                 value={treasuryForm.notes}
                 onChange={(e) => setTreasuryForm({ ...treasuryForm, notes: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
             <div className="flex flex-wrap gap-4">
-              <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={treasuryForm.isDefault}
@@ -2568,7 +2932,7 @@ export function SettingsAndDataView({
                 />
                 <span>خزينة افتراضية لهذا النوع</span>
               </label>
-              <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={treasuryForm.active}
@@ -2583,7 +2947,7 @@ export function SettingsAndDataView({
               <button
                 type="button"
                 onClick={() => setShowTreasuryModal(false)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 إلغاء
               </button>
@@ -2628,7 +2992,7 @@ export function SettingsAndDataView({
                 <select
                   value={transferForm.fromTreasuryId}
                   onChange={(e) => setTransferForm({ ...transferForm, fromTreasuryId: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
                   {treasuries
                     .filter((t) => t.active)
@@ -2647,7 +3011,7 @@ export function SettingsAndDataView({
                 <select
                   value={transferForm.toTreasuryId}
                   onChange={(e) => setTransferForm({ ...transferForm, toTreasuryId: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
                   {treasuries
                     .filter((t) => t.active)
@@ -2671,7 +3035,7 @@ export function SettingsAndDataView({
                   value={transferForm.amount}
                   onChange={(e) => setTransferForm({ ...transferForm, amount: e.target.value })}
                   placeholder="0.00"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm font-bold focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm font-bold text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
 
@@ -2705,7 +3069,7 @@ export function SettingsAndDataView({
                   value={transferForm.notes}
                   onChange={(e) => setTransferForm({ ...transferForm, notes: e.target.value })}
                   placeholder="مثال: توريد نقدية من درج الكاشير إلى الخزينة الرئيسية"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -2714,7 +3078,7 @@ export function SettingsAndDataView({
               <button
                 type="button"
                 onClick={() => setShowTransferModal(false)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 إلغاء
               </button>

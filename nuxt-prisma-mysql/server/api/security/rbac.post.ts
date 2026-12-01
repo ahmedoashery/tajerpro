@@ -15,6 +15,19 @@ export default defineEventHandler(async (event) => {
   if (actor.role !== StaffRole.OWNER && body.role === StaffRole.OWNER) {
     throw createError({ statusCode: 403, statusMessage: 'فقط المالك يمكنه تعديل صلاحيات دور المالك' });
   }
+  if (actor.role !== StaffRole.OWNER && 'manage_security_rbac' in body.permissions) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'فقط المالك يمكنه تعديل صلاحية إدارة الأمان والمستخدمين',
+    });
+  }
+  if (body.role === StaffRole.OWNER && body.permissions.manage_security_rbac === false) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'لا يمكن سحب صلاحية إدارة الأمان من دور المالك',
+    });
+  }
+
   const prisma = getPrisma();
   const existing = await prisma.rolePermission.findUnique({ where: { role: body.role } });
   const merged = {

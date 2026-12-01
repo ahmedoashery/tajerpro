@@ -24,6 +24,7 @@ import type {
 } from '../../shared/types';
 import { exportWorkbookXlsx } from '../../utils/exportUtils';
 import { formatDateTimeAr, formatEGP } from '../../utils/formatters';
+import { RowContextMenu, type RowContextMenuState } from '../ui/RowContextMenu';
 
 interface EquityPartnersTabProps {
   report: ReportsPayload;
@@ -61,6 +62,7 @@ export function EquityPartnersTab({
   const { printDocument, openPrintPreview, exportDocumentAsPdf, exportDocumentAsPng, exporting } = usePrint();
   const eq = report.equityDistribution;
   const [statementRow, setStatementRow] = useState<EquityPartnerDistributionRow | null>(null);
+  const [contextMenu, setContextMenu] = useState<RowContextMenuState<EquityPartnerDistributionRow> | null>(null);
 
   const [partnerModalOpen, setPartnerModalOpen] = useState(false);
   const [editingPartner, setEditingPartner] = useState<EquityPartner | null>(null);
@@ -347,9 +349,9 @@ export function EquityPartnersTab({
           </h3>
           <span className="text-xs text-slate-500">يتم جبر فروق القروش على الشريك الأخير</span>
         </div>
-        <div className="overflow-x-auto">
+        <div className="overflow-auto max-h-[420px]">
           <table className="w-full text-right text-xs sm:text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+            <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
               <tr>
                 <th className="px-4 py-3">الشريك</th>
                 <th className="px-4 py-3">رأس المال</th>
@@ -373,6 +375,10 @@ export function EquityPartnersTab({
                 rows.map((r) => (
                   <tr
                     key={r.partner.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setContextMenu({ x: e.clientX, y: e.clientY, data: r });
+                    }}
                     className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 ${
                       !r.partner.active ? 'opacity-55' : ''
                     }`}
@@ -485,9 +491,9 @@ export function EquityPartnersTab({
             سجل مسحوبات وتسويات الشركاء ({drawingsList.length})
           </h3>
         </div>
-        <div className="overflow-x-auto">
+        <div className="overflow-auto max-h-[420px]">
           <table className="w-full text-right text-xs">
-            <thead className="border-b border-slate-200 bg-slate-50/70 text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+            <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
               <tr>
                 <th className="px-4 py-2.5">التاريخ</th>
                 <th className="px-4 py-2.5">الشريك</th>
@@ -568,7 +574,7 @@ export function EquityPartnersTab({
                   required
                   value={pName}
                   onChange={(e) => setPName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -578,7 +584,7 @@ export function EquityPartnersTab({
                     type="text"
                     value={pRoleTitle}
                     onChange={(e) => setPRoleTitle(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
                 <div>
@@ -587,7 +593,7 @@ export function EquityPartnersTab({
                     type="text"
                     value={pPhone}
                     onChange={(e) => setPPhone(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
@@ -604,7 +610,7 @@ export function EquityPartnersTab({
                     required
                     value={pSharePercent}
                     onChange={(e) => setPSharePercent(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono-num font-bold dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono-num font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
                 <div>
@@ -617,7 +623,7 @@ export function EquityPartnersTab({
                     step="1"
                     value={pCapital}
                     onChange={(e) => setPCapital(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
@@ -627,7 +633,7 @@ export function EquityPartnersTab({
                   type="text"
                   value={pNotes}
                   onChange={(e) => setPNotes(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
 
@@ -681,7 +687,7 @@ export function EquityPartnersTab({
                 <select
                   value={dPartnerId}
                   onChange={(e) => setDPartnerId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
                   {equityPartners.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -696,7 +702,7 @@ export function EquityPartnersTab({
                   <select
                     value={dType}
                     onChange={(e) => setDType(e.target.value as EquityDrawing['type'])}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
                     <option value="draw">مسحوبات جارية (تخصم من الخزينة)</option>
                     <option value="settlement">تسوية وصرف أرباح (تخصم من الخزينة)</option>
@@ -712,7 +718,7 @@ export function EquityPartnersTab({
                     required
                     value={dAmount}
                     onChange={(e) => setDAmount(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono-num font-bold dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 font-mono-num font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
@@ -723,7 +729,7 @@ export function EquityPartnersTab({
                 <select
                   value={dTreasuryId}
                   onChange={(e) => setDTreasuryId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
                   {treasuries
                     .filter((t) => t.active)
@@ -741,7 +747,7 @@ export function EquityPartnersTab({
                   value={dNotes}
                   onChange={(e) => setDNotes(e.target.value)}
                   placeholder="مثال: تسوية أرباح شهر نوفمبر"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
@@ -891,9 +897,9 @@ export function EquityPartnersTab({
               </div>
 
               <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
-                <div className="overflow-x-auto">
+                <div className="overflow-auto max-h-[380px]">
                   <table className="w-full text-right text-xs">
-                    <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+                    <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                       <tr>
                         <th className="px-3 py-2.5">التاريخ والوقت</th>
                         <th className="px-3 py-2.5">نوع الحركة</th>
@@ -942,6 +948,45 @@ export function EquityPartnersTab({
             </div>
           </div>
         </div>
+      )}
+
+      {contextMenu && (
+        <RowContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.data.partner.name}
+          subtitle={`${contextMenu.data.partner.roleTitle} · ${contextMenu.data.partner.profitSharePercent}%`}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              id: 'statement',
+              label: 'عرض كشف حساب الشريك',
+              icon: <FileText className="h-3.5 w-3.5" />,
+              onClick: () => setStatementRow(contextMenu.data),
+            },
+            ...(canRecordDrawings
+              ? [
+                  {
+                    id: 'drawing',
+                    label: 'تسجيل سحب / تسوية أرباح',
+                    icon: <Wallet className="h-3.5 w-3.5" />,
+                    onClick: () => openRecordDrawing(contextMenu.data.partner.id),
+                  },
+                ]
+              : []),
+            ...(canManagePartnersConfig
+              ? [
+                  {
+                    id: 'edit',
+                    label: 'تعديل بيانات وحصة الشريك',
+                    icon: <Edit3 className="h-3.5 w-3.5" />,
+                    dividerBefore: true,
+                    onClick: () => openEditPartner(contextMenu.data.partner),
+                  },
+                ]
+              : []),
+          ]}
+        />
       )}
     </div>
   );

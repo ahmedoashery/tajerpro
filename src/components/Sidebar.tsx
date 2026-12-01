@@ -89,7 +89,7 @@ export function Sidebar({
       icon: Truck,
       requiredPerm: 'manage_purchases',
     },
-    { id: 'invoices', label: 'الفواتير والأرباح', icon: FileText },
+    { id: 'invoices', label: 'إدارة الفواتير والأرباح', icon: FileText },
     {
       id: 'expenses',
       label: 'المصروفات والخزينة',

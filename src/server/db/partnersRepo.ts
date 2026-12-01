@@ -51,6 +51,7 @@ export class PartnersRepository {
       id: String(r.id),
       name: String(r.name),
       phone: String(r.phone),
+      openingBalance: Number(r.opening_balance || 0),
       balanceDue: Number(r.balance_due),
       creditLimit: Number(r.credit_limit || 0),
       defaultPriceTier: normalizeDefaultTier(
@@ -68,24 +69,32 @@ export class PartnersRepository {
   public addCustomer(input: {
     name: string;
     phone: string;
+    openingBalance?: number;
     creditLimit?: number;
     defaultPriceTier?: Exclude<PriceTier, 'custom'>;
     defaultDiscountPercent?: number;
     notes?: string;
   }): Customer {
     if (!input.name?.trim()) throw new Error('اسم العميل مطلوب.');
+    const rawOpening = Number(input.openingBalance ?? 0);
+    if (!Number.isFinite(rawOpening)) {
+      throw new Error('الرصيد الافتتاحي للعميل غير صالح.');
+    }
+    const opening = roundMoney(rawOpening);
     const id = `cust-${crypto.randomBytes(3).toString('hex')}`;
     this.db
       .prepare(
         `INSERT INTO customers (
-          id, name, phone, balance_due, credit_limit, default_price_tier, default_discount_percent,
+          id, name, phone, opening_balance, balance_due, credit_limit, default_price_tier, default_discount_percent,
           total_purchases, loyalty_points, store_credit_balance, last_purchase_at, notes
-        ) VALUES (?, ?, ?, 0, ?, ?, ?, 0, 0, 0, NULL, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, NULL, ?)`
       )
       .run(
         id,
         input.name.trim(),
         (input.phone || '').trim(),
+        opening,
+        opening,
         Number(input.creditLimit || 0),
         normalizeDefaultTier(input.defaultPriceTier),
         clampDiscountPct(input.defaultDiscountPercent ?? 0),
@@ -99,6 +108,7 @@ export class PartnersRepository {
     patch: {
       name?: string;
       phone?: string;
+      openingBalance?: number;
       creditLimit?: number;
       defaultPriceTier?: Exclude<PriceTier, 'custom'>;
       defaultDiscountPercent?: number;
@@ -109,34 +119,54 @@ export class PartnersRepository {
   ): Customer {
     const existing = this.getCustomers().find((c) => c.id === id);
     if (!existing) throw new Error('العميل غير موجود.');
-    this.db
-      .prepare(
-        `UPDATE customers
-         SET name = ?, phone = ?, credit_limit = ?, default_price_tier = ?, default_discount_percent = ?,
-             loyalty_points = ?, store_credit_balance = ?, notes = ?
-         WHERE id = ?`
-      )
-      .run(
-        patch.name?.trim() || existing.name,
-        patch.phone !== undefined ? patch.phone.trim() : existing.phone,
-        patch.creditLimit !== undefined
-          ? Math.max(0, Number(patch.creditLimit))
-          : Number(existing.creditLimit || 0),
-        patch.defaultPriceTier !== undefined
-          ? normalizeDefaultTier(patch.defaultPriceTier)
-          : normalizeDefaultTier(existing.defaultPriceTier),
-        patch.defaultDiscountPercent !== undefined
-          ? clampDiscountPct(patch.defaultDiscountPercent)
-          : clampDiscountPct(existing.defaultDiscountPercent ?? 0),
-        patch.loyaltyPoints !== undefined
-          ? Math.max(0, Number(patch.loyaltyPoints))
-          : Number(existing.loyaltyPoints || 0),
-        patch.storeCreditBalance !== undefined
-          ? Math.max(0, Number(patch.storeCreditBalance))
-          : Number(existing.storeCreditBalance || 0),
-        patch.notes !== undefined ? patch.notes.trim() : existing.notes || '',
-        id
-      );
+    if (patch.openingBalance !== undefined && !Number.isFinite(Number(patch.openingBalance))) {
+      throw new Error('الرصيد الافتتاحي للعميل غير صالح.');
+    }
+
+    const tx = this.db.transaction(() => {
+      const currentRow = this.db
+        .prepare('SELECT opening_balance, balance_due FROM customers WHERE id = ?')
+        .get(id) as { opening_balance?: number; balance_due: number } | undefined;
+      if (!currentRow) throw new Error('العميل غير موجود.');
+
+      const oldOpening = roundMoney(Number(currentRow.opening_balance || 0));
+      const nextOpening =
+        patch.openingBalance !== undefined ? roundMoney(Number(patch.openingBalance)) : oldOpening;
+      const openingDelta = roundMoney(nextOpening - oldOpening);
+      const nextBalanceDue = roundMoney(Number(currentRow.balance_due || 0) + openingDelta);
+
+      this.db
+        .prepare(
+          `UPDATE customers
+           SET name = ?, phone = ?, opening_balance = ?, balance_due = ?, credit_limit = ?, default_price_tier = ?, default_discount_percent = ?,
+               loyalty_points = ?, store_credit_balance = ?, notes = ?
+           WHERE id = ?`
+        )
+        .run(
+          patch.name?.trim() || existing.name,
+          patch.phone !== undefined ? patch.phone.trim() : existing.phone,
+          nextOpening,
+          nextBalanceDue,
+          patch.creditLimit !== undefined
+            ? Math.max(0, Number(patch.creditLimit))
+            : Number(existing.creditLimit || 0),
+          patch.defaultPriceTier !== undefined
+            ? normalizeDefaultTier(patch.defaultPriceTier)
+            : normalizeDefaultTier(existing.defaultPriceTier),
+          patch.defaultDiscountPercent !== undefined
+            ? clampDiscountPct(patch.defaultDiscountPercent)
+            : clampDiscountPct(existing.defaultDiscountPercent ?? 0),
+          patch.loyaltyPoints !== undefined
+            ? Math.max(0, Number(patch.loyaltyPoints))
+            : Number(existing.loyaltyPoints || 0),
+          patch.storeCreditBalance !== undefined
+            ? Math.max(0, Number(patch.storeCreditBalance))
+            : Number(existing.storeCreditBalance || 0),
+          patch.notes !== undefined ? patch.notes.trim() : existing.notes || '',
+          id
+        );
+    });
+    tx();
     return this.getCustomers().find((c) => c.id === id)!;
   }
 
@@ -326,11 +356,11 @@ export class PartnersRepository {
         id: `opening-${customerId}`,
         date: openingDate,
         type: openingDiff > 0 ? 'invoice' : 'payment',
-        reference: 'رصيد سابق',
+        reference: 'رصيد افتتاحي',
         description:
           openingDiff > 0
-            ? 'رصيد افتتاحي مستحق قبل الفواتير المسجلة بالنظام'
-            : 'رصيد دائن / دفعة مقدمة سابقة للعميل',
+            ? 'رصيد افتتاحي مستحق عند بدء التعامل'
+            : 'رصيد افتتاحي دائن / دفعة مقدمة سابقة للعميل',
         debit: openingDiff > 0 ? openingDiff : 0,
         credit: openingDiff < 0 ? Math.abs(openingDiff) : 0,
         method: openingDiff > 0 ? 'credit' : 'cash',
@@ -352,6 +382,7 @@ export class PartnersRepository {
     return {
       partnerType: 'customer' as const,
       customer,
+      openingBalance: roundMoney(Number(customer.openingBalance ?? openingDiff ?? 0)),
       entries,
       itemizedSummary,
       totalInvoiced: roundMoney(
@@ -442,6 +473,7 @@ export class PartnersRepository {
       name: String(r.name),
       phone: String(r.phone),
       category: String(r.category),
+      openingBalance: Number(r.opening_balance || 0),
       balanceDue: Number(r.balance_due),
       lastSupplyAt: r.last_supply_at ? String(r.last_supply_at) : null,
       notes: String(r.notes || ''),
@@ -452,19 +484,27 @@ export class PartnersRepository {
     name: string;
     phone: string;
     category: string;
+    openingBalance?: number;
     notes?: string;
   }): Supplier {
     if (!input.name?.trim()) throw new Error('اسم المورد مطلوب.');
+    const rawOpening = Number(input.openingBalance ?? 0);
+    if (!Number.isFinite(rawOpening)) {
+      throw new Error('الرصيد الافتتاحي للمورد غير صالح.');
+    }
+    const opening = roundMoney(rawOpening);
     const id = `sup-${crypto.randomBytes(3).toString('hex')}`;
     this.db
       .prepare(
-        'INSERT INTO suppliers (id, name, phone, category, balance_due, last_supply_at, notes) VALUES (?, ?, ?, ?, 0, NULL, ?)'
+        'INSERT INTO suppliers (id, name, phone, category, opening_balance, balance_due, last_supply_at, notes) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)'
       )
       .run(
         id,
         input.name.trim(),
         (input.phone || '').trim(),
         (input.category || 'عام').trim(),
+        opening,
+        opening,
         (input.notes || '').trim()
       );
     return this.getSuppliers().find((s) => s.id === id)!;
@@ -472,19 +512,41 @@ export class PartnersRepository {
 
   public updateSupplier(
     id: string,
-    patch: { name?: string; phone?: string; category?: string; notes?: string }
+    patch: { name?: string; phone?: string; category?: string; openingBalance?: number; notes?: string }
   ): Supplier {
     const existing = this.getSuppliers().find((s) => s.id === id);
     if (!existing) throw new Error('المورد غير موجود.');
-    this.db
-      .prepare('UPDATE suppliers SET name = ?, phone = ?, category = ?, notes = ? WHERE id = ?')
-      .run(
-        patch.name?.trim() || existing.name,
-        patch.phone !== undefined ? patch.phone.trim() : existing.phone,
-        patch.category?.trim() || existing.category,
-        patch.notes !== undefined ? patch.notes.trim() : existing.notes || '',
-        id
-      );
+    if (patch.openingBalance !== undefined && !Number.isFinite(Number(patch.openingBalance))) {
+      throw new Error('الرصيد الافتتاحي للمورد غير صالح.');
+    }
+
+    const tx = this.db.transaction(() => {
+      const currentRow = this.db
+        .prepare('SELECT opening_balance, balance_due FROM suppliers WHERE id = ?')
+        .get(id) as { opening_balance?: number; balance_due: number } | undefined;
+      if (!currentRow) throw new Error('المورد غير موجود.');
+
+      const oldOpening = roundMoney(Number(currentRow.opening_balance || 0));
+      const nextOpening =
+        patch.openingBalance !== undefined ? roundMoney(Number(patch.openingBalance)) : oldOpening;
+      const openingDelta = roundMoney(nextOpening - oldOpening);
+      const nextBalanceDue = roundMoney(Number(currentRow.balance_due || 0) + openingDelta);
+
+      this.db
+        .prepare(
+          'UPDATE suppliers SET name = ?, phone = ?, category = ?, opening_balance = ?, balance_due = ?, notes = ? WHERE id = ?'
+        )
+        .run(
+          patch.name?.trim() || existing.name,
+          patch.phone !== undefined ? patch.phone.trim() : existing.phone,
+          patch.category?.trim() || existing.category,
+          nextOpening,
+          nextBalanceDue,
+          patch.notes !== undefined ? patch.notes.trim() : existing.notes || '',
+          id
+        );
+    });
+    tx();
     return this.getSuppliers().find((s) => s.id === id)!;
   }
 
@@ -705,11 +767,11 @@ export class PartnersRepository {
         id: `opening-${supplierId}`,
         date: openingDate,
         type: openingDiff > 0 ? 'purchase' : 'payment',
-        reference: 'رصيد سابق',
+        reference: 'رصيد افتتاحي',
         description:
           openingDiff > 0
-            ? 'رصيد افتتاحي مستحق للمورد قبل الفواتير المسجلة'
-            : 'دفعة مقدمة / رصيد دائن لدى المورد',
+            ? 'رصيد افتتاحي مستحق للمورد عند بدء التعامل'
+            : 'دفعة مقدمة / رصيد دائن افتتاحي لدى المورد',
         credit: openingDiff > 0 ? openingDiff : 0,
         debit: openingDiff < 0 ? Math.abs(openingDiff) : 0,
         method: openingDiff > 0 ? 'credit' : 'cash',
@@ -731,6 +793,7 @@ export class PartnersRepository {
     return {
       partnerType: 'supplier' as const,
       supplier,
+      openingBalance: roundMoney(Number(supplier.openingBalance ?? openingDiff ?? 0)),
       entries,
       itemizedSummary,
       totalSupplied: roundMoney(

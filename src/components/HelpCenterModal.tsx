@@ -2,6 +2,7 @@ import { BookOpen, Download, Info, Keyboard, ShieldCheck, X } from 'lucide-react
 import { useEffect, useState } from 'react';
 import type { LicenseStatus, StoreActivityProfile, StoreSettings } from '../shared/types';
 import { formatDateTimeAr } from '../utils/formatters';
+import { PWAInstallButton } from './PWAInstallButton';
 import type { NavTabId } from './Sidebar';
 
 export type HelpModalTab = 'guide' | 'shortcuts' | 'about';
@@ -245,12 +246,17 @@ export function HelpCenterModal({
               </div>
 
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20 space-y-2.5">
-                <div className="font-bold text-slate-900 dark:text-white">
-                  تنزيل المشروع والتشغيل التلقائي محلياً أو النشر على Vercel
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-slate-900 dark:text-white">
+                    تشغيل النظام كبرنامج سطح مكتب أو تنزيل الحزم المحلية
+                  </div>
+                  <PWAInstallButton />
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                  شغّل ملف <span dir="ltr" className="font-mono-num font-bold">START-WINDOWS.bat</span> أو{' '}
-                  <span dir="ltr" className="font-mono-num font-bold">START-MAC-LINUX.command</span> لتجهيز الحزم وفتح النظام في المتصفح تلقائياً.
+                  يمكنك تثبيت النظام بنقرة واحدة كتطبيق سطح مكتب مستقل (PWA)، أو بعد فك الضغط شغّل{' '}
+                  <span dir="ltr" className="font-mono-num font-bold">BUILD-DESKTOP-EXE.bat</span> أو{' '}
+                  <span dir="ltr" className="font-mono-num font-bold">OPEN-DESKTOP-APP.bat</span> لتشغيل برنامج{' '}
+                  <span dir="ltr" className="font-mono-num font-bold">TajirPro.exe</span> بنسخة خادم واحدة ونافذة مستقلة.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <a
@@ -268,6 +274,14 @@ export function HelpCenterModal({
                   >
                     <Download className="h-3.5 w-3.5 text-emerald-600" />
                     <span>تنزيل نسخة Nuxt + MySQL لـ Vercel (ZIP)</span>
+                  </a>
+                  <a
+                    href="/api/download/windows7-project.zip"
+                    download="tajirpro-windows7.zip"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200"
+                  >
+                    <Download className="h-3.5 w-3.5 text-sky-600" />
+                    <span>نسخة Windows 7 (Node 12/13) (ZIP)</span>
                   </a>
                 </div>
               </div>

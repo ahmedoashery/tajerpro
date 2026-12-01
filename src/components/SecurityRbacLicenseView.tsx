@@ -91,7 +91,7 @@ export function SecurityRbacLicenseView({
     host: settings.mysqlConfig.host,
     port: settings.mysqlConfig.port,
     user: settings.mysqlConfig.user,
-    password: 'DemoTestPassword_2026',
+    password: '',
     database: settings.mysqlConfig.database,
   });
   const [storeForm, setStoreForm] = useState({
@@ -102,8 +102,6 @@ export function SecurityRbacLicenseView({
     receiptFooter: settings.receiptFooter,
   });
   const [mysqlResult, setMysqlResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [showSchemaModal, setShowSchemaModal] = useState(false);
-  const [mysqlSchemaSql, setMysqlSchemaSql] = useState('');
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [resettingDemo, setResettingDemo] = useState(false);
 
@@ -316,13 +314,6 @@ export function SecurityRbacLicenseView({
     }
   };
 
-  const handleViewMysqlSchema = async () => {
-    const res = await fetch('/api/database/mysql-schema');
-    const txt = await res.text();
-    setMysqlSchemaSql(txt);
-    setShowSchemaModal(true);
-  };
-
   const handleDownloadBackup = async () => {
     const data = await apiFetch('/api/database/export-backup');
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -405,6 +396,34 @@ export function SecurityRbacLicenseView({
           {errMsg}
         </div>
       )}
+
+      {/* Security Posture Summary */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">قفل التشغيل الآمن (PIN)</div>
+          <div className={`mt-1 text-xs font-bold ${settings.requireLoginOnStart ? 'text-emerald-600' : 'text-amber-600'}`}>
+            {settings.requireLoginOnStart ? 'مفعّل — مطلوب عند البدء' : 'غير مفعّل عند البدء'}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">حسابات المالك النشطة</div>
+          <div className="mt-1 font-mono-num text-xs font-bold text-slate-900 dark:text-white">
+            {activeOwnerCount} حساب مالك · {staff.filter((s) => s.active).length} موظف نشط
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">حماية الجلسات والروابط</div>
+          <div className="mt-1 text-xs font-bold text-emerald-600">
+            HttpOnly Cookie + توكن مؤقت + حظر تلقائي (5 محاولات)
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">الترخيص وسلامة الفواتير</div>
+          <div className={`mt-1 text-xs font-bold ${license.valid ? 'text-emerald-600' : 'text-rose-600'}`}>
+            {license.valid ? `ساري (${license.payload?.tier.toUpperCase()})` : 'تحتاج مراجعة الترخيص'}
+          </div>
+        </div>
+      </div>
 
       {/* RBAC Matrix */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 space-y-4">
@@ -518,19 +537,21 @@ export function SecurityRbacLicenseView({
                     </span>
                     {!cannotTouchTarget && (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => openPermModal(u)}
-                          title="تخصيص صلاحيات فردية لهذا الموظف"
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 whitespace-nowrap"
-                        >
-                          <SlidersHorizontal className="h-3 w-3 text-emerald-600" />
-                          <span>صلاحيات خاصة</span>
-                        </button>
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            onClick={() => openPermModal(u)}
+                            title="تخصيص صلاحيات فردية لهذا الموظف"
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                          >
+                            <SlidersHorizontal className="h-3 w-3 text-emerald-600" />
+                            <span>صلاحيات خاصة</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openEditStaff(u)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 whitespace-nowrap"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
                         >
                           <Edit3 className="h-3 w-3" />
                           <span>تعديل / PIN</span>
@@ -550,7 +571,7 @@ export function SecurityRbacLicenseView({
                       <button
                         type="button"
                         onClick={() => handleToggleStaff(u)}
-                        className="rounded-md border border-slate-200 px-2 py-1 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 whitespace-nowrap"
+                        className="rounded-md border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
                       >
                         {u.active ? 'تعطيل' : 'تفعيل'}
                       </button>
@@ -594,20 +615,20 @@ export function SecurityRbacLicenseView({
           onSubmit={handleAddStaff}
           className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 space-y-3 h-fit"
         >
-          <h3 className="font-display text-sm font-bold">إضافة موظف جديد</h3>
+          <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">إضافة موظف جديد</h3>
           <div>
-            <label className="block text-xs font-medium mb-1">اسم الموظف</label>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">اسم الموظف</label>
             <input
               required
               disabled={!canManageSecurity}
               value={newStaff.name}
               onChange={(e) => setNewStaff({ ...newStaff, name: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">الدور الوظيفي</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">الدور الوظيفي</label>
               <SearchableSelect
                 disabled={!canManageSecurity}
                 value={newStaff.role}
@@ -621,7 +642,7 @@ export function SecurityRbacLicenseView({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">رمز الدخول (PIN)</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">رمز الدخول (PIN)</label>
               <input
                 required
                 disabled={!canManageSecurity}
@@ -629,7 +650,7 @@ export function SecurityRbacLicenseView({
                 placeholder="4-8 أرقام"
                 value={newStaff.pin}
                 onChange={(e) => setNewStaff({ ...newStaff, pin: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
           </div>
@@ -690,7 +711,7 @@ export function SecurityRbacLicenseView({
               type="button"
               onClick={handleVerifyIntegrity}
               disabled={checkingIntegrity}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700"
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${checkingIntegrity ? 'animate-spin' : ''}`} />
               <span>فحص سلامة الفواتير (SHA-256 Chain)</span>
@@ -726,13 +747,13 @@ export function SecurityRbacLicenseView({
 
           {canManageSecurity && (
             <form onSubmit={handleActivateLicense} className="space-y-2 pt-2">
-              <label className="block text-xs font-medium">تفعيل مفتاح ترخيص موقع (TP1....)</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">تفعيل مفتاح ترخيص موقع (TP1....)</label>
               <textarea
                 rows={2}
                 value={licenseInput}
                 onChange={(e) => setLicenseInput(e.target.value)}
                 placeholder={generatedKey || 'الصق مفتاح الترخيص هنا...'}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
               <button
                 type="submit"
@@ -764,71 +785,73 @@ export function SecurityRbacLicenseView({
 
           <form onSubmit={handleTestMysql} className="grid grid-cols-2 gap-3 text-xs">
             <div className="col-span-2 sm:col-span-1">
-              <label className="block font-medium mb-1">خادم MySQL (Host)</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">خادم MySQL (Host)</label>
               <input
                 disabled={!canManageSecurity}
                 value={mysqlForm.host}
                 onChange={(e) => setMysqlForm({ ...mysqlForm, host: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
             <div className="col-span-2 sm:col-span-1">
-              <label className="block font-medium mb-1">المنفذ (Port)</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">المنفذ (Port)</label>
               <input
                 type="number"
                 disabled={!canManageSecurity}
                 value={mysqlForm.port}
                 onChange={(e) => setMysqlForm({ ...mysqlForm, port: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">اسم قاعدة البيانات</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">اسم قاعدة البيانات</label>
               <input
                 disabled={!canManageSecurity}
                 value={mysqlForm.database}
                 onChange={(e) => setMysqlForm({ ...mysqlForm, database: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">اسم المستخدم</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">اسم المستخدم</label>
               <input
                 disabled={!canManageSecurity}
                 value={mysqlForm.user}
                 onChange={(e) => setMysqlForm({ ...mysqlForm, user: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
             <div className="col-span-2">
-              <label className="block font-medium mb-1">كلمة المرور</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">كلمة المرور</label>
               <input
                 type="password"
                 disabled={!canManageSecurity}
                 value={mysqlForm.password}
                 onChange={(e) => setMysqlForm({ ...mysqlForm, password: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
             <div className="col-span-2 flex flex-wrap gap-2 pt-1">
               <button
                 type="submit"
                 disabled={!canManageSecurity}
-                className="rounded-lg bg-slate-900 px-3.5 py-2 font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-700"
+                className="rounded-lg bg-slate-900 px-3.5 py-2 font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-700 dark:hover:bg-slate-600"
               >
                 اختبار الاتصال بـ MySQL
               </button>
-              <button
-                type="button"
-                onClick={handleViewMysqlSchema}
-                className="rounded-lg border border-slate-200 px-3.5 py-2 font-semibold hover:bg-slate-50 dark:border-slate-700"
-              >
-                عرض هيكل MySQL SQL
-              </button>
+              {onOpenServerConfig && (
+                <button
+                  type="button"
+                  onClick={onOpenServerConfig}
+                  className="rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  اختيار قاعدة البيانات من القائمة
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleDownloadBackup}
-                className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300"
+                className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>نسخة احتياطية JSON</span>
@@ -838,7 +861,7 @@ export function SecurityRbacLicenseView({
                   type="button"
                   disabled={resettingDemo}
                   onClick={handleResetDemo}
-                  className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300"
+                  className="flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-950/60"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${resettingDemo ? 'animate-spin' : ''}`} />
                   <span>إعادة ضبط بيانات التجربة الافتراضية</span>
@@ -851,7 +874,7 @@ export function SecurityRbacLicenseView({
             <div
               className={`rounded-lg border p-3 text-xs ${
                 mysqlResult.ok
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300'
                   : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300'
               }`}
             >
@@ -866,39 +889,39 @@ export function SecurityRbacLicenseView({
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block mb-1 text-slate-500">اسم المحل</label>
+                <label className="block mb-1 text-slate-500 dark:text-slate-400">اسم المحل</label>
                 <input
                   disabled={!canManageSecurity}
                   value={storeForm.storeName}
                   onChange={(e) => setStoreForm({ ...storeForm, storeName: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block mb-1 text-slate-500">رقم الهاتف</label>
+                <label className="block mb-1 text-slate-500 dark:text-slate-400">رقم الهاتف</label>
                 <input
                   disabled={!canManageSecurity}
                   value={storeForm.phone}
                   onChange={(e) => setStoreForm({ ...storeForm, phone: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block mb-1 text-slate-500">العنوان</label>
+                <label className="block mb-1 text-slate-500 dark:text-slate-400">العنوان</label>
                 <input
                   disabled={!canManageSecurity}
                   value={storeForm.address}
                   onChange={(e) => setStoreForm({ ...storeForm, address: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block mb-1 text-slate-500">الرقم الضريبي (اختياري)</label>
+                <label className="block mb-1 text-slate-500 dark:text-slate-400">الرقم الضريبي (اختياري)</label>
                 <input
                   disabled={!canManageSecurity}
                   value={storeForm.taxNumber}
                   onChange={(e) => setStoreForm({ ...storeForm, taxNumber: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -931,12 +954,12 @@ export function SecurityRbacLicenseView({
               value={auditSearch}
               onChange={(e) => setAuditSearch(e.target.value)}
               placeholder="بحث في السجل..."
-              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             <select
               value={auditCatFilter}
               onChange={(e) => setAuditCatFilter(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             >
               <option value="all">كل التصنيفات</option>
               <option value="auth">تسجيل الدخول</option>
@@ -950,7 +973,7 @@ export function SecurityRbacLicenseView({
 
         <div className="overflow-x-auto max-h-80 overflow-y-auto">
           <table className="w-full text-right text-xs">
-            <thead className="sticky top-0 border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+            <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
               <tr>
                 <th className="px-3 py-2">التاريخ والوقت</th>
                 <th className="px-3 py-2">الموظف</th>
@@ -962,16 +985,16 @@ export function SecurityRbacLicenseView({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredAuditLogs.slice(0, auditVisibleCount).map((log) => (
                 <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-                  <td className="px-3 py-2 font-mono-num text-slate-500">{formatDateTimeAr(log.timestamp)}</td>
+                  <td className="px-3 py-2 font-mono-num text-slate-500 dark:text-slate-400">{formatDateTimeAr(log.timestamp)}</td>
                   <td className="px-3 py-2 font-semibold text-slate-900 dark:text-white">{log.actorName}</td>
-                  <td className="px-3 py-2 font-mono-num text-slate-500">{log.category}</td>
+                  <td className="px-3 py-2 font-mono-num text-slate-500 dark:text-slate-400">{log.category}</td>
                   <td className="px-3 py-2 text-slate-800 dark:text-slate-200">{log.action}</td>
-                  <td className="px-3 py-2 font-mono-num text-slate-500">{log.target || '—'}</td>
+                  <td className="px-3 py-2 font-mono-num text-slate-500 dark:text-slate-400">{log.target || '—'}</td>
                 </tr>
               ))}
               {filteredAuditLogs.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-3 py-6 text-center text-slate-400">
+                  <td colSpan={5} className="px-3 py-6 text-center text-slate-400 dark:text-slate-500">
                     لا توجد سجلات مطابقة لعوامل التصفية الحالية
                   </td>
                 </tr>
@@ -985,7 +1008,7 @@ export function SecurityRbacLicenseView({
             <button
               type="button"
               onClick={() => setAuditVisibleCount((c) => c + 25)}
-              className="rounded-lg border border-slate-200 px-4 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700"
+              className="rounded-lg border border-slate-200 px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               عرض المزيد ({filteredAuditLogs.length - auditVisibleCount} سجل متبقي)
             </button>
@@ -1001,7 +1024,7 @@ export function SecurityRbacLicenseView({
             className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 space-y-4"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
-              <h3 className="font-display text-base font-bold">تعديل بيانات الموظف: {editingStaff.name}</h3>
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">تعديل بيانات الموظف: {editingStaff.name}</h3>
               <button
                 type="button"
                 onClick={() => setEditingStaff(null)}
@@ -1012,20 +1035,21 @@ export function SecurityRbacLicenseView({
             </div>
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block font-medium mb-1">الاسم الكامل</label>
+                <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">الاسم الكامل</label>
                 <input
                   required
                   value={editStaffForm.name}
                   onChange={(e) => setEditStaffForm({ ...editStaffForm, name: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">الدور الوظيفي</label>
+                <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">الدور الوظيفي</label>
                 <SearchableSelect
                   value={editStaffForm.role}
                   disabled={
                     editingStaff.id === 'usr-owner' ||
+                    editingStaff.id === currentUser.id ||
                     (editingStaff.role === 'owner' && editingStaff.active && activeOwnerCount <= 1)
                   }
                   onChange={(val) => setEditStaffForm({ ...editStaffForm, role: val as UserRole })}
@@ -1039,19 +1063,19 @@ export function SecurityRbacLicenseView({
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">إعادة تعيين رمز الدخول (PIN) اختياري</label>
+                <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">إعادة تعيين رمز الدخول (PIN) اختياري</label>
                 <input
                   pattern="\d{4,8}"
                   placeholder="اتركه فارغاً للإبقاء على الرمز الحالي"
                   value={editStaffForm.newPin}
                   onChange={(e) => setEditStaffForm({ ...editStaffForm, newPin: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               {editingStaff.id !== 'usr-owner' &&
                 editingStaff.id !== currentUser.id &&
                 !(editingStaff.role === 'owner' && editingStaff.active && activeOwnerCount <= 1) && (
-                <label className="flex items-center gap-2 pt-1 cursor-pointer">
+                <label className="flex items-center gap-2 pt-1 cursor-pointer text-slate-700 dark:text-slate-200">
                   <input
                     type="checkbox"
                     checked={editStaffForm.active}
@@ -1066,7 +1090,7 @@ export function SecurityRbacLicenseView({
               <button
                 type="button"
                 onClick={() => setEditingStaff(null)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 إلغاء
               </button>
@@ -1081,27 +1105,6 @@ export function SecurityRbacLicenseView({
         </div>
       )}
 
-      {showSchemaModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-base font-bold">هيكل جداول MySQL 8.0 الإنتاجي</h3>
-              <button
-                type="button"
-                onClick={() => setShowSchemaModal(false)}
-                className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold dark:border-slate-700"
-              >
-                إغلاق
-              </button>
-            </div>
-            <pre
-              dir="ltr"
-              className="max-h-96 overflow-auto rounded-lg bg-slate-950 p-4 font-mono-num text-xs text-emerald-300"
-            >
-              {mysqlSchemaSql}
-            </pre>
-          </div>
-        </div>
       )}
 
       {/* Per-User Custom Permission Overrides Modal */}
@@ -1113,10 +1116,10 @@ export function SecurityRbacLicenseView({
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
               <div>
-                <h3 className="font-display text-base font-bold">
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
                   الصلاحيات الفردية الخاصة: {permModalUser.name}
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   الدور الأساسي: {ROLE_LABELS[permModalUser.role]} — يمكنك منح صلاحية استثنائية أو سحب صلاحية محددة لهذا الموظف فقط.
                 </p>
               </div>
@@ -1142,9 +1145,9 @@ export function SecurityRbacLicenseView({
                       <div className="font-semibold text-slate-900 dark:text-white">
                         {PERMISSION_LABELS[pk]?.title || pk}
                       </div>
-                      <div className="text-[11px] text-slate-500">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
                         افتراضي الدور ({ROLE_LABELS[permModalUser.role]}):{' '}
-                        <span className={roleDefault ? 'text-emerald-600 font-semibold' : 'text-slate-400'}>
+                        <span className={roleDefault ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-slate-400 dark:text-slate-500'}>
                           {roleDefault ? 'مسموح' : 'ممنوع'}
                         </span>
                       </div>
@@ -1157,7 +1160,7 @@ export function SecurityRbacLicenseView({
                         className={`rounded-md border px-2.5 py-1 font-semibold transition-colors whitespace-nowrap ${
                           val === null
                             ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
-                            : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300'
+                            : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
                         } disabled:opacity-40`}
                       >
                         وراثة الدور
@@ -1169,7 +1172,7 @@ export function SecurityRbacLicenseView({
                         className={`rounded-md border px-2.5 py-1 font-semibold transition-colors whitespace-nowrap ${
                           val === true
                             ? 'border-emerald-600 bg-emerald-600 text-white'
-                            : 'border-slate-200 text-slate-600 hover:bg-emerald-50 dark:border-slate-700 dark:text-slate-300'
+                            : 'border-slate-200 text-slate-600 hover:bg-emerald-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-emerald-950/40'
                         } disabled:opacity-40`}
                       >
                         سماح استثنائي
@@ -1181,7 +1184,7 @@ export function SecurityRbacLicenseView({
                         className={`rounded-md border px-2.5 py-1 font-semibold transition-colors whitespace-nowrap ${
                           val === false
                             ? 'border-rose-600 bg-rose-600 text-white'
-                            : 'border-slate-200 text-slate-600 hover:bg-rose-50 dark:border-slate-700 dark:text-slate-300'
+                            : 'border-slate-200 text-slate-600 hover:bg-rose-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-rose-950/40'
                         } disabled:opacity-40`}
                       >
                         منع استثنائي
@@ -1196,7 +1199,7 @@ export function SecurityRbacLicenseView({
               <button
                 type="button"
                 onClick={() => setPermModalUser(null)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 إلغاء
               </button>

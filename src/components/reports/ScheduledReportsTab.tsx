@@ -419,9 +419,9 @@ export function ScheduledReportsTab({
             سجل التقارير والملخصات المرسلة للمديرين ({digests.length})
           </h4>
         </div>
-        <div className="overflow-x-auto">
+        <div className="overflow-auto max-h-[420px]">
           <table className="w-full text-right text-xs">
-            <thead className="border-b border-slate-200 bg-slate-50/70 text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+            <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
               <tr>
                 <th className="px-4 py-3">التاريخ والوقت</th>
                 <th className="px-4 py-3">التقرير والفترة</th>
@@ -547,7 +547,7 @@ export function ScheduledReportsTab({
                   value={fName}
                   onChange={(e) => setFName(e.target.value)}
                   placeholder="مثال: ملخص إغلاق اليوم للمديرين"
-                  className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
 
@@ -559,7 +559,7 @@ export function ScheduledReportsTab({
                   <select
                     value={fFrequency}
                     onChange={(e) => setFFrequency(e.target.value as ScheduledReportFrequency)}
-                    className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
                     <option value="daily">يومي</option>
                     <option value="weekly">أسبوعي</option>
@@ -574,7 +574,7 @@ export function ScheduledReportsTab({
                     <select
                       value={fDayOfWeek}
                       onChange={(e) => setFDayOfWeek(Number(e.target.value))}
-                      className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                      className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                     >
                       {WEEKDAYS_AR.map((d) => (
                         <option key={d.value} value={d.value}>
@@ -594,7 +594,7 @@ export function ScheduledReportsTab({
                     required
                     value={fSendTime}
                     onChange={(e) => setFSendTime(e.target.value)}
-                    className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
@@ -607,7 +607,7 @@ export function ScheduledReportsTab({
                   <select
                     value={fChannel}
                     onChange={(e) => setFChannel(e.target.value as ScheduledReportChannel)}
-                    className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
                     <option value="both">البريد الإلكتروني + إشعار التطبيق</option>
                     <option value="in_app">إشعار داخل التطبيق للمديرين</option>
@@ -622,7 +622,7 @@ export function ScheduledReportsTab({
                   <select
                     value={fActivityFilter}
                     onChange={(e) => setFActivityFilter(e.target.value as StoreActivityId | 'all')}
-                    className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
                     <option value="all">كل الأنشطة التجارية</option>
                     {activities.map((a) => (
@@ -646,7 +646,7 @@ export function ScheduledReportsTab({
                     value={fEmailsText}
                     onChange={(e) => setFEmailsText(e.target.value)}
                     placeholder="owner@store.com, manager@store.com"
-                    className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               )}

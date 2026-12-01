@@ -30,6 +30,7 @@ export interface PartnerStatementViewData {
   partnerType: 'customer' | 'supplier';
   partnerName: string;
   partnerPhone: string;
+  openingBalance?: number;
   currentBalance: number;
   creditLimit?: number;
   loyaltyPoints?: number;
@@ -337,7 +338,71 @@ export function PartnerStatementModal({
       ]);
     }
 
-    exportWorkbookXlsx(`كشف-حساب-بالأصناف-${statementData.partnerName}.xlsx`, [
+    const masterDetailRows: Array<Array<string | number>> = [];
+    if (filteredStatement.openingBalance !== 0 || statementData.openingBalance) {
+      const obVal = filteredStatement.openingBalance || Number(statementData.openingBalance || 0);
+      if (obVal !== 0) {
+        masterDetailRows.push([
+          'رئيسي (Master)',
+          '—',
+          'رصيد افتتاحي',
+          'رصيد سابق مرحّل',
+          obVal > 0 ? obVal : 0,
+          obVal < 0 ? Math.abs(obVal) : 0,
+          obVal,
+          '—',
+          '',
+          '',
+          '',
+          '',
+          '',
+        ]);
+      }
+    }
+    for (const e of filteredStatement.entries) {
+      masterDetailRows.push([
+        'رئيسي (Master)',
+        formatDateTimeAr(e.date),
+        e.reference,
+        e.typeLabel,
+        e.debit,
+        e.credit,
+        e.runningBalance,
+        e.treasuryBreakdown || e.notes || '',
+        '',
+        '',
+        '',
+        '',
+        '',
+      ]);
+      if (statementMode === 'itemized' && e.items && e.items.length > 0) {
+        for (const it of e.items) {
+          const retQty = Number(it.returnedQuantity || 0);
+          const activeQty = Number(Math.max(0, it.quantity - retQty).toFixed(3));
+          const netVal =
+            typeof it.netLineTotal === 'number'
+              ? it.netLineTotal
+              : Number((it.lineTotal * (it.quantity > 0 ? activeQty / it.quantity : 0)).toFixed(2));
+          masterDetailRows.push([
+            '  ↳ تفاصيل صنف',
+            '',
+            e.reference,
+            '',
+            '',
+            '',
+            '',
+            '',
+            it.productName,
+            it.unit,
+            retQty > 0 ? `${activeQty} (مرتجع ${retQty})` : activeQty,
+            it.unitPrice,
+            netVal,
+          ]);
+        }
+      }
+    }
+
+    const sheets: Parameters<typeof exportWorkbookXlsx>[1] = [
       {
         name: 'ملخص_الحساب',
         title: `${settings.storeName} — ملخص كشف حساب ${partnerKindLabel}: ${statementData.partnerName}`,
@@ -345,8 +410,9 @@ export function PartnerStatementModal({
         headers: ['البند', 'القيمة / البيان', 'ملاحظة'],
         rows: [
           [`اسم ${partnerKindLabel}`, statementData.partnerName, statementData.partnerPhone || 'بدون هاتف'],
+          ['الرصيد الافتتاحي المسجل', Number(statementData.openingBalance || 0), 'عند فتح الحساب'],
           ['الفترة الزمنية', periodLabel, `عدد الحركات المطابقة: ${filteredStatement.entries.length}`],
-          ['الرصيد السابق المرحّل', filteredStatement.openingBalance, 'قبل بداية الفترة'],
+          ['الرصيد السابق المرحّل للفترة', filteredStatement.openingBalance, 'قبل بداية الفترة'],
           [
             statementData.partnerType === 'customer' ? 'إجمالي فواتير الفترة' : 'إجمالي توريدات الفترة',
             filteredStatement.periodVolume,
@@ -362,6 +428,46 @@ export function PartnerStatementModal({
                 ['محفظة العميل (رصيد دائن)', statementData.storeCreditBalance || 0, 'ج.م'],
               ]
             : []),
+        ],
+      },
+      {
+        name: statementMode === 'itemized' ? 'Master_Details_بالأصناف' : 'كشف_الحساب_ملخص',
+        title: `${settings.storeName} — ${
+          statementMode === 'itemized'
+            ? 'تقرير Master+Details بالأصناف'
+            : 'تقرير ملخص الحركات (من غير الأصناف)'
+        } — ${statementData.partnerName}`,
+        subtitle: `الفترة: ${periodLabel} | الرصيد الختامي: ${formatEGP(filteredStatement.closingBalance)} (${balanceState})`,
+        headers: [
+          'المستوى',
+          'التاريخ',
+          'المرجع',
+          'نوع الحركة / البيان',
+          'مدين (+)',
+          'سداد / دائن (-)',
+          'الرصيد التراكمي',
+          'الخزينة / الملاحظة',
+          'الصنف',
+          'الوحدة',
+          'الكمية',
+          'سعر الوحدة',
+          'صافي الصنف',
+        ],
+        rows: masterDetailRows,
+        totalsRow: [
+          `الإجمالي (${filteredStatement.entries.length} حركة)`,
+          '',
+          '—',
+          balanceState,
+          filteredStatement.periodVolume,
+          filteredStatement.periodPaid,
+          filteredStatement.closingBalance,
+          '',
+          '',
+          '',
+          statementMode === 'itemized' ? totalItemLinesQty : '',
+          '',
+          statementMode === 'itemized' ? totalItemLinesNet : '',
         ],
       },
       {
@@ -388,72 +494,76 @@ export function PartnerStatementModal({
           '',
         ],
       },
-      {
-        name: 'تفصيل_الأصناف_بالفواتير',
-        title: `${settings.storeName} — تفصيل الأصناف لحساب ${statementData.partnerName}`,
-        subtitle: `الفترة: ${periodLabel}`,
-        headers: [
-          'التاريخ',
-          'رقم المستند',
-          'الحركة',
-          'الصنف',
-          'الوحدة',
-          'الكمية',
-          'المرتجع',
-          'الصافي الفعلي',
-          'سعر الوحدة',
-          'الخصم',
-          'إجمالي الصنف',
-          'إجمالي المستند',
-        ],
-        rows: itemizedRows,
-        totalsRow: [
-          'الإجمالي',
-          '—',
-          '—',
-          '—',
-          '—',
-          itemizedRows.reduce((s, r) => s + Number(r[5] || 0), 0),
-          itemizedRows.reduce((s, r) => s + Number(r[6] || 0), 0),
-          totalItemLinesQty,
-          '—',
-          totalItemLinesDisc,
-          totalItemLinesNet,
-          filteredStatement.periodVolume,
-        ],
-      },
-      {
-        name: 'ملخص_الأصناف_الإجمالي',
-        title: `${settings.storeName} — الملخص التجميعي للأصناف (${statementData.partnerName})`,
-        subtitle: `الفترة: ${periodLabel} | عدد الأصناف: ${filteredStatement.itemizedSummary.length}`,
-        headers: [
-          'الصنف',
-          'الوحدة',
-          'عدد المستندات',
-          'إجمالي الكمية',
-          'متوسط السعر',
-          'إجمالي القيمة',
-          'نسبة المساهمة %',
-        ],
-        rows: filteredStatement.itemizedSummary.map((r) => [
-          r.productName,
-          r.unit,
-          r.invoiceCount,
-          r.totalQty,
-          r.avgUnitPrice,
-          r.totalAmount,
-          itemizedGrand > 0 ? Number(((r.totalAmount / itemizedGrand) * 100).toFixed(1)) : 0,
-        ]),
-        totalsRow: [
-          `الإجمالي (${filteredStatement.itemizedSummary.length} صنف)`,
-          '—',
-          filteredStatement.itemizedSummary.reduce((s, r) => s + r.invoiceCount, 0),
-          filteredStatement.totalItemQty,
-          '—',
-          itemizedGrand,
-          100,
-        ],
-      },
+      ...(statementMode === 'itemized'
+        ? [
+            {
+              name: 'تفصيل_الأصناف_بالفواتير',
+              title: `${settings.storeName} — تفصيل الأصناف لحساب ${statementData.partnerName}`,
+              subtitle: `الفترة: ${periodLabel}`,
+              headers: [
+                'التاريخ',
+                'رقم المستند',
+                'الحركة',
+                'الصنف',
+                'الوحدة',
+                'الكمية',
+                'المرتجع',
+                'الصافي الفعلي',
+                'سعر الوحدة',
+                'الخصم',
+                'إجمالي الصنف',
+                'إجمالي المستند',
+              ],
+              rows: itemizedRows,
+              totalsRow: [
+                'الإجمالي',
+                '—',
+                '—',
+                '—',
+                '—',
+                itemizedRows.reduce((s, r) => s + Number(r[5] || 0), 0),
+                itemizedRows.reduce((s, r) => s + Number(r[6] || 0), 0),
+                totalItemLinesQty,
+                '—',
+                totalItemLinesDisc,
+                totalItemLinesNet,
+                filteredStatement.periodVolume,
+              ],
+            },
+            {
+              name: 'ملخص_الأصناف_الإجمالي',
+              title: `${settings.storeName} — الملخص التجميعي للأصناف (${statementData.partnerName})`,
+              subtitle: `الفترة: ${periodLabel} | عدد الأصناف: ${filteredStatement.itemizedSummary.length}`,
+              headers: [
+                'الصنف',
+                'الوحدة',
+                'عدد المستندات',
+                'إجمالي الكمية',
+                'متوسط السعر',
+                'إجمالي القيمة',
+                'نسبة المساهمة %',
+              ],
+              rows: filteredStatement.itemizedSummary.map((r) => [
+                r.productName,
+                r.unit,
+                r.invoiceCount,
+                r.totalQty,
+                r.avgUnitPrice,
+                r.totalAmount,
+                itemizedGrand > 0 ? Number(((r.totalAmount / itemizedGrand) * 100).toFixed(1)) : 0,
+              ]),
+              totalsRow: [
+                `الإجمالي (${filteredStatement.itemizedSummary.length} صنف)`,
+                '—',
+                filteredStatement.itemizedSummary.reduce((s, r) => s + r.invoiceCount, 0),
+                filteredStatement.totalItemQty,
+                '—',
+                itemizedGrand,
+                100,
+              ],
+            },
+          ]
+        : []),
       {
         name: 'تحليل_السداد_والخزائن',
         title: `${settings.storeName} — تحليل طرق السداد والتحصيل (${statementData.partnerName})`,
@@ -472,7 +582,12 @@ export function PartnerStatementModal({
           100,
         ],
       },
-    ]);
+    ];
+
+    exportWorkbookXlsx(
+      `${statementMode === 'itemized' ? 'كشف-حساب-Master-Details' : 'كشف-حساب-ملخص'}-${statementData.partnerName}.xlsx`,
+      sheets
+    );
   };
 
   const buildStatementPrintPayload = () => ({
@@ -692,7 +807,7 @@ export function PartnerStatementModal({
                 className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5" />
-                <span>XLSX (5 أوراق)</span>
+                <span>{statementMode === 'itemized' ? 'Excel Master+Details' : 'Excel ملخص'}</span>
               </button>
             </div>
 
@@ -723,10 +838,10 @@ export function PartnerStatementModal({
                     className={`min-h-[34px] rounded-md px-2.5 py-1 font-semibold transition-colors whitespace-nowrap ${
                       statementMode === 'itemized'
                         ? 'bg-emerald-600 text-white'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                     }`}
                   >
-                    تفصيلي بالأصناف
+                    تفصيلي بالأصناف (Master+Details)
                   </button>
                   <button
                     type="button"
@@ -734,10 +849,10 @@ export function PartnerStatementModal({
                     className={`min-h-[34px] rounded-md px-2.5 py-1 font-semibold transition-colors whitespace-nowrap ${
                       statementMode === 'summary'
                         ? 'bg-emerald-600 text-white'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                     }`}
                   >
-                    ملخص الحركات
+                    ملخص الحركات (من غير الأصناف)
                   </button>
                 </div>
 
@@ -775,20 +890,20 @@ export function PartnerStatementModal({
                   value={statementFilterQuery}
                   onChange={(e) => setStatementFilterQuery(e.target.value)}
                   placeholder="بحث بالصنف أو الفاتورة أو الخزينة..."
-                  className="w-full sm:w-52 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs focus:border-emerald-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
+                  className="w-full sm:w-52 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900"
                 />
                 <div className="grid grid-cols-2 sm:flex items-center gap-2">
                   <input
                     type="date"
                     value={statementDateFrom}
                     onChange={(e) => setStatementDateFrom(e.target.value)}
-                    className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-900"
+                    className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-mono-num text-xs text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-900"
                   />
                   <input
                     type="date"
                     value={statementDateTo}
                     onChange={(e) => setStatementDateTo(e.target.value)}
-                    className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-900"
+                    className="w-full sm:w-auto rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-mono-num text-xs text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-900"
                   />
                 </div>
               </div>
@@ -859,9 +974,15 @@ export function PartnerStatementModal({
           </div>
 
           {/* Summary Grid */}
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5 text-xs">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6 text-xs">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-              <div className="text-slate-500">رصيد سابق مرحّل</div>
+              <div className="text-slate-500 dark:text-slate-400">الرصيد الافتتاحي</div>
+              <div className="mt-1 font-mono-num text-sm font-bold text-slate-900 dark:text-white">
+                {formatEGP(statementData.openingBalance ?? 0)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
+              <div className="text-slate-500 dark:text-slate-400">رصيد سابق مرحّل</div>
               <div className="mt-1 font-mono-num text-sm font-bold text-slate-900 dark:text-white">
                 {formatEGP(filteredStatement.openingBalance)}
               </div>

@@ -401,6 +401,74 @@ CREATE TABLE IF NOT EXISTS sales_quotations (
 ) ENGINE=InnoDB;
 `;
 
+const SAFE_MYSQL_DB_REGEX = /^[a-zA-Z0-9_$-]{1,64}$/;
+const SYSTEM_MYSQL_SCHEMAS = new Set([
+  'information_schema',
+  'performance_schema',
+  'mysql',
+  'sys',
+]);
+
+export function validateMysqlDatabaseName(rawName: string): string {
+  const clean = String(rawName || '').trim();
+  if (!clean || !SAFE_MYSQL_DB_REGEX.test(clean)) {
+    throw new Error('اسم قاعدة البيانات غير صالح (يُسمح بالحروف والأرقام والشرطة السفلية فقط).');
+  }
+  return clean;
+}
+
+export async function listExternalMysqlDatabases(config: {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  ssl?: boolean;
+}): Promise<{ ok: boolean; message: string; databases: string[]; serverVersion?: string }> {
+  let conn: mysql.Connection | null = null;
+  try {
+    conn = await mysql.createConnection({
+      host: config.host,
+      port: config.port || 3306,
+      user: config.user,
+      password: config.password,
+      ssl: config.ssl ? { rejectUnauthorized: false } : undefined,
+      connectTimeout: 4500,
+    });
+    const [verRows] = await conn.query('SELECT VERSION() AS version');
+    const verFirst = Array.isArray(verRows) && verRows[0] ? (verRows[0] as { version?: string }) : null;
+    const [dbRows] = await conn.query('SHOW DATABASES');
+    const databases: string[] = [];
+    if (Array.isArray(dbRows)) {
+      for (const row of dbRows) {
+        const name = String(Object.values(row as Record<string, unknown>)[0] || '').trim();
+        if (name && !SYSTEM_MYSQL_SCHEMAS.has(name.toLowerCase())) {
+          databases.push(name);
+        }
+      }
+    }
+    return {
+      ok: true,
+      message:
+        databases.length > 0
+          ? `تم جلب ${databases.length} قاعدة بيانات متاحة من الخادم.`
+          : 'تم الاتصال بنجاح، ولا توجد قواعد بيانات مستخدم بعد (يمكنك كتابة اسم قاعدة جديدة وتهيئتها).',
+      databases,
+      serverVersion: verFirst?.version || 'MySQL',
+    };
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : 'تعذر الاتصال بخادم MySQL';
+    return {
+      ok: false,
+      message: `تعذر جلب قائمة قواعد البيانات (${errorMessage}).`,
+      databases: [],
+    };
+  } finally {
+    if (conn) {
+      await conn.end().catch(() => undefined);
+    }
+  }
+}
+
 export async function testExternalMysqlConnection(config: {
   host: string;
   port: number;
@@ -411,12 +479,13 @@ export async function testExternalMysqlConnection(config: {
 }): Promise<{ ok: boolean; message: string; serverVersion?: string }> {
   let conn: mysql.Connection | null = null;
   try {
+    const targetDb = validateMysqlDatabaseName(config.database);
     conn = await mysql.createConnection({
       host: config.host,
       port: config.port || 3306,
       user: config.user,
       password: config.password,
-      database: config.database,
+      database: targetDb,
       ssl: config.ssl ? { rejectUnauthorized: false } : undefined,
       connectTimeout: 4000,
     });
@@ -424,7 +493,7 @@ export async function testExternalMysqlConnection(config: {
     const first = Array.isArray(rows) && rows[0] ? (rows[0] as { version?: string }) : null;
     return {
       ok: true,
-      message: 'تم الاتصال بخادم MySQL الخارجي بنجاح.',
+      message: `تم الاتصال بقاعدة "${targetDb}" على خادم MySQL بنجاح.`,
       serverVersion: first?.version || 'MySQL',
     };
   } catch (err) {
@@ -450,6 +519,7 @@ export async function provisionExternalMysqlSchema(config: {
 }): Promise<{ ok: boolean; message: string }> {
   let conn: mysql.Connection | null = null;
   try {
+    const targetDb = validateMysqlDatabaseName(config.database);
     conn = await mysql.createConnection({
       host: config.host,
       port: config.port || 3306,
@@ -459,12 +529,16 @@ export async function provisionExternalMysqlSchema(config: {
       multipleStatements: true,
       connectTimeout: 5000,
     });
-    const targetDb = config.database.replace(/[^a-zA-Z0-9_]/g, '') || 'tajirpro_pos';
-    const sql = MYSQL_PRODUCTION_SCHEMA_SQL.replace(/tajirpro_pos/g, targetDb);
+    const sql = MYSQL_PRODUCTION_SCHEMA_SQL
+      .replace(
+        'CREATE DATABASE IF NOT EXISTS tajirpro_pos CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;',
+        `CREATE DATABASE IF NOT EXISTS \`${targetDb}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`
+      )
+      .replace('USE tajirpro_pos;', `USE \`${targetDb}\`;`);
     await conn.query(sql);
     return {
       ok: true,
-      message: `تم بناء وتهيئة جميع جداول قاعدة البيانات "${targetDb}" على خادم MySQL بنجاح.`,
+      message: `تم بناء وتهيئة قاعدة البيانات "${targetDb}" على خادم MySQL بنجاح.`,
     };
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : 'تعذر تهيئة جداول MySQL';

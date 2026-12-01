@@ -1,9 +1,12 @@
-import { Database, Eye, EyeOff, KeyRound, Lock, Server, ShieldCheck, X } from 'lucide-react';
+import { Database, Eye, EyeOff, KeyRound, Lock, Moon, Server, ShieldCheck, Sun, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { LicenseStatus, StaffUser, StoreSettings } from '../shared/types';
 import { ROLE_LABELS } from '../utils/formatters';
 import type { ServerConfigTab } from './ServerConfigModal';
+import { PWAInstallButton } from './PWAInstallButton';
 import { SearchableSelect } from './ui/SearchableSelect';
+import { ThemeSwitcherPopover } from './ui/ThemeSwitcherPopover';
+import type { AppFontScale, AppThemeId } from '../utils/themes';
 
 interface LoginModalProps {
   open: boolean;
@@ -14,6 +17,12 @@ interface LoginModalProps {
   settings: StoreSettings;
   license?: LicenseStatus | null;
   serverUrl: string;
+  darkMode?: boolean;
+  onToggleDark?: () => void;
+  appTheme?: AppThemeId;
+  fontScale?: AppFontScale;
+  onSelectTheme?: (themeId: AppThemeId) => void;
+  onChangeFontScale?: (scale: AppFontScale) => void;
   onLoginSubmit: (userId: string, pin: string) => Promise<StaffUser>;
   onSuccessLogin: (user: StaffUser) => void;
   onOpenServerConfig: (tab?: ServerConfigTab) => void;
@@ -28,6 +37,12 @@ export function LoginModal({
   settings,
   license,
   serverUrl,
+  darkMode,
+  onToggleDark,
+  appTheme = 'emerald_modern',
+  fontScale = 'standard',
+  onSelectTheme,
+  onChangeFontScale,
   onLoginSubmit,
   onSuccessLogin,
   onOpenServerConfig,
@@ -72,13 +87,6 @@ export function LoginModal({
     }
   };
 
-  const quickFillRole = (role: 'owner' | 'manager' | 'cashier', demoPin: string) => {
-    const match = activeStaff.find((u) => u.role === role) || activeStaff[0];
-    if (match) setSelectedId(match.id);
-    setPin(demoPin);
-    setError(null);
-  };
-
   return (
     <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-[3px]">
       <form
@@ -110,15 +118,38 @@ export function LoginModal({
               </span>
             </p>
           </div>
-          {!lockedMode && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
+          <div className="flex items-center gap-1.5">
+            {onSelectTheme && onChangeFontScale && onToggleDark && (
+              <ThemeSwitcherPopover
+                themeId={appTheme}
+                fontScale={fontScale}
+                darkMode={Boolean(darkMode)}
+                onSelectTheme={onSelectTheme}
+                onChangeFontScale={onChangeFontScale}
+                onToggleDark={onToggleDark}
+                compact
+              />
+            )}
+            {onToggleDark && (
+              <button
+                type="button"
+                onClick={onToggleDark}
+                title={darkMode ? 'الوضع الفاتح' : 'الوضع الداكن'}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
+            )}
+            {!lockedMode && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Debounced + Infinite Scroll Staff Picker */}
@@ -146,8 +177,9 @@ export function LoginModal({
               autoFocus
               value={pin}
               onChange={(e) => setPin(e.target.value)}
-              placeholder="أدخل رمز الدخول..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 pl-10 font-mono-num text-sm focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+              placeholder="أدخل رمز PIN الخاص بك..."
+              autoComplete="current-password"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 pl-10 font-mono-num text-sm text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             <button
               type="button"
@@ -158,31 +190,6 @@ export function LoginModal({
               {showPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
-
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-slate-500">تعبئة سريعة للتجربة:</span>
-            <button
-              type="button"
-              onClick={() => quickFillRole('owner', '1234')}
-              className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono-num font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              المالك (1234)
-            </button>
-            <button
-              type="button"
-              onClick={() => quickFillRole('manager', '2222')}
-              className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono-num font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              المدير (2222)
-            </button>
-            <button
-              type="button"
-              onClick={() => quickFillRole('cashier', '1111')}
-              className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono-num font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              الكاشير (1111)
-            </button>
-          </div>
         </div>
 
         {error && (
@@ -191,43 +198,39 @@ export function LoginModal({
           </div>
         )}
 
-        {/* Full Server, Database & License Control directly on Login Screen */}
+        {/* Database Server & Connection Control Modal Entry on Login Screen */}
         <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 text-[11px] text-slate-500 dark:text-slate-400">
               <div className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                <span>تحكم السيرفر وقواعد البيانات والترخيص</span>
+                <span>التحكم في سيرفر قاعدة البيانات والاتصال</span>
               </div>
               <div className="truncate font-mono-num mt-0.5" dir="ltr">
-                {serverUrl || window.location.origin} · {settings.dbDriver.toUpperCase()}
+                {serverUrl || window.location.origin} ·{' '}
+                {settings.dbDriver === 'mysql'
+                  ? `MySQL (${settings.mysqlConfig.database || 'tajirpro_pos'})`
+                  : 'SQLite'}
               </div>
             </div>
+            <PWAInstallButton compact />
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <button
-              type="button"
-              onClick={() => onOpenServerConfig('server')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-            >
-              <Server className="h-3.5 w-3.5 text-emerald-600" />
-              <span>عنوان السيرفر</span>
-            </button>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => onOpenServerConfig('database')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-950/70 whitespace-nowrap"
             >
               <Database className="h-3.5 w-3.5 text-emerald-600" />
-              <span>قاعدة البيانات</span>
+              <span>سيرفر قاعدة البيانات واختيار القاعدة</span>
             </button>
             <button
               type="button"
-              onClick={() => onOpenServerConfig('license')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              onClick={() => onOpenServerConfig('server')}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
             >
-              <KeyRound className="h-3.5 w-3.5 text-emerald-600" />
-              <span>إدارة الترخيص</span>
+              <Server className="h-3.5 w-3.5 text-emerald-600" />
+              <span>عنوان الخادم (LAN / سحابي)</span>
             </button>
           </div>
         </div>
@@ -237,7 +240,7 @@ export function LoginModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               إلغاء
             </button>

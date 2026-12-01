@@ -1,14 +1,16 @@
-import { AlertTriangle, PackageCheck, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Building2, Edit3, PackageCheck, PackagePlus, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AutoReorderSupplierGroup,
   Product,
   PurchaseOrder,
   StaffUser,
+  StoreActivityProfile,
   Supplier,
   TreasuryAccount,
 } from '../../shared/types';
 import { formatEGP, formatNum, TREASURY_TYPE_LABELS } from '../../utils/formatters';
+import { QuickAddProductModal, QuickAddSupplierModal } from '../modals/QuickEntityAndSplitModals';
 import { SearchableSelect } from '../ui/SearchableSelect';
 
 export interface DraftPurchaseItem {
@@ -32,37 +34,113 @@ interface NewPurchaseModalProps {
   suppliers: Supplier[];
   products: Product[];
   activeTreasuries: TreasuryAccount[];
+  activeActivity?: StoreActivityProfile;
   prefillDraft: AutoReorderSupplierGroup | null;
+  editingPurchase?: PurchaseOrder | null;
   currentUser: StaffUser;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
   onClose: () => void;
-  onCreated: (purchase: PurchaseOrder) => void;
+  onCreated: (purchase: PurchaseOrder, isEdit?: boolean) => void;
+  onNotifyError?: (msg: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onEntityCreated?: (msg: string) => void;
 }
+
+const FALLBACK_ACTIVITY: StoreActivityProfile = {
+  id: 'general',
+  nameAr: 'تجارة عامة',
+  subtitleAr: 'نشاط تجاري عام',
+  categories: ['عام', 'مواد غذائية', 'مستلزمات'],
+  defaultUnits: ['قطعة', 'كيلو', 'علبة', 'كرتونة'],
+  supportsAttributes: false,
+  attributeLabelAr: 'المواصفة',
+};
 
 export function NewPurchaseModal({
   suppliers,
   products,
   activeTreasuries,
+  activeActivity = FALLBACK_ACTIVITY,
   prefillDraft,
+  editingPurchase = null,
   currentUser,
   apiFetch,
   onClose,
   onCreated,
+  onNotifyError,
+  onDirtyChange,
+  onEntityCreated,
 }: NewPurchaseModalProps) {
+  const [localCreatedSuppliers, setLocalCreatedSuppliers] = useState<Supplier[]>([]);
+  const [localCreatedProducts, setLocalCreatedProducts] = useState<Product[]>([]);
+  const [showQuickAddSupplier, setShowQuickAddSupplier] = useState(false);
+  const [showQuickAddProduct, setShowQuickAddProduct] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const errBannerRef = useRef<HTMLDivElement>(null);
+
+  const effectiveSuppliers = useMemo(() => {
+    const map = new Map<string, Supplier>();
+    for (const s of suppliers) map.set(s.id, s);
+    for (const s of localCreatedSuppliers) map.set(s.id, s);
+    return Array.from(map.values());
+  }, [suppliers, localCreatedSuppliers]);
+
+  const effectiveProducts = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) map.set(p.id, p);
+    for (const p of localCreatedProducts) map.set(p.id, p);
+    return Array.from(map.values());
+  }, [products, localCreatedProducts]);
+
   const [supplierId, setSupplierId] = useState<string>(() => {
+    if (editingPurchase) return editingPurchase.supplierId;
     if (prefillDraft && suppliers.some((s) => s.id === prefillDraft.supplierId)) {
       return prefillDraft.supplierId;
     }
     return suppliers[0]?.id || '';
   });
-  const [supplierInvoiceRef, setSupplierInvoiceRef] = useState('');
-  const [paymentSource, setPaymentSource] = useState<'cash' | 'bank_transfer' | 'credit'>('cash');
-  const [treasuryId, setTreasuryId] = useState<string>('');
-  const [paidAmount, setPaidAmount] = useState<string>('');
-  const [notes, setNotes] = useState(() =>
-    prefillDraft ? `أمر شراء تلقائي لسد النواقص — ${prefillDraft.supplierName}` : ''
+  const [supplierInvoiceRef, setSupplierInvoiceRef] = useState(
+    () => editingPurchase?.supplierInvoiceRef || ''
   );
+  const [paymentSource, setPaymentSource] = useState<'cash' | 'bank_transfer' | 'credit'>(
+    () => editingPurchase?.paymentSource || 'cash'
+  );
+  const [treasuryId, setTreasuryId] = useState<string>(() => {
+    if (editingPurchase) {
+      if (editingPurchase.paymentSource === 'credit') return '';
+      return editingPurchase.treasuryId || '';
+    }
+    const cashList = activeTreasuries.filter((t) => t.type === 'cash_drawer');
+    const def = cashList.find((t) => t.isDefault) || cashList[0];
+    return def?.id || '';
+  });
+  const [paidAmount, setPaidAmount] = useState<string>(() => {
+    if (!editingPurchase || editingPurchase.paymentSource === 'credit') return '';
+    if (editingPurchase.paidAmount < editingPurchase.grandTotal - 0.01) {
+      return String(editingPurchase.paidAmount);
+    }
+    return '';
+  });
+  const [notes, setNotes] = useState(() => {
+    if (editingPurchase) return editingPurchase.notes || '';
+    return prefillDraft ? `أمر شراء تلقائي لسد النواقص — ${prefillDraft.supplierName}` : '';
+  });
   const [draftItems, setDraftItems] = useState<DraftPurchaseItem[]>(() => {
+    if (editingPurchase) {
+      return editingPurchase.items.map((it) => {
+        const matchedProd = products.find((p) => p.id === it.productId);
+        return {
+          productId: it.productId,
+          productName: it.productName,
+          unit: it.unit,
+          quantity: it.quantity,
+          unitCost: it.unitCost,
+          newSalePrice: it.newSalePrice ?? matchedProd?.currentSalePrice ?? it.unitCost,
+          batchCode: it.batchCode || '',
+          expiryDate: it.expiryDate || '',
+        };
+      });
+    }
     if (!prefillDraft) return [];
     return prefillDraft.items.map((it) => {
       const matchedProd = products.find((p) => p.id === it.productId);
@@ -81,6 +159,56 @@ export function NewPurchaseModal({
   const [pickerProductId, setPickerProductId] = useState<string>(products[0]?.id || '');
   const [submitting, setSubmitting] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const showValidationError = (msg: string) => {
+    setErrMsg(msg);
+    onNotifyError?.(msg);
+    setTimeout(() => {
+      errBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 40);
+  };
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        supplierId,
+        supplierInvoiceRef: supplierInvoiceRef.trim(),
+        paymentSource,
+        treasuryId,
+        paidAmount: paidAmount.trim(),
+        notes: notes.trim(),
+        draftItems: draftItems.map((it) => ({
+          productId: it.productId,
+          quantity: Number(it.quantity || 0),
+          unitCost: Number(it.unitCost || 0),
+          newSalePrice: Number(it.newSalePrice || 0),
+          batchCode: (it.batchCode || '').trim(),
+          expiryDate: (it.expiryDate || '').trim(),
+        })),
+      }),
+    [supplierId, supplierInvoiceRef, paymentSource, treasuryId, paidAmount, notes, draftItems]
+  );
+
+  const initialSnapshotRef = useRef<string>(currentSnapshot);
+  const isDirty = currentSnapshot !== initialSnapshotRef.current;
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  const handleRequestClose = () => {
+    if (!isDirty) {
+      onClose();
+      return;
+    }
+    setConfirmDiscardOpen(true);
+  };
 
   const matchingTreasuries = useMemo(() => {
     if (paymentSource === 'credit') return [];
@@ -128,9 +256,8 @@ export function NewPurchaseModal({
     return Math.max(0, Math.min(draftTotal, n));
   }, [paymentSource, paidAmount, draftTotal]);
 
-  const handleAddDraftProduct = (prodId: string) => {
-    if (!prodId) return;
-    const prod = products.find((p) => p.id === prodId);
+  const handleAddDraftProduct = (prodId: string, overrideProd?: Product) => {
+    const prod = overrideProd || effectiveProducts.find((p) => p.id === prodId);
     if (!prod) return;
     setDraftItems((prev) => {
       const existing = prev.find((i) => i.productId === prod.id);
@@ -158,7 +285,7 @@ export function NewPurchaseModal({
   const handleCreatePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supplierId || draftItems.length === 0) {
-      setErrMsg('يرجى اختيار المورد وإضافة صنف واحد على الأقل.');
+      showValidationError('يرجى اختيار المورد وإضافة صنف واحد على الأقل.');
       return;
     }
     if (
@@ -170,7 +297,7 @@ export function NewPurchaseModal({
           it.unitCost < 0
       )
     ) {
-      setErrMsg('يرجى التحقق من كميات وأسعار الشراء لكل الأصناف.');
+      showValidationError('يرجى التحقق من كميات وأسعار الشراء لكل الأصناف.');
       return;
     }
     if (
@@ -178,7 +305,7 @@ export function NewPurchaseModal({
       paidAmount !== '' &&
       (!Number.isFinite(Number(paidAmount)) || Number(paidAmount) < 0)
     ) {
-      setErrMsg('المبلغ المدفوع غير صالح.');
+      showValidationError('المبلغ المدفوع غير صالح.');
       return;
     }
     setSubmitting(true);
@@ -191,8 +318,11 @@ export function NewPurchaseModal({
             ? draftTotal
             : Math.max(0, Math.min(draftTotal, Number(paidAmount)));
 
-      const res = await apiFetch<{ purchase: PurchaseOrder }>('/api/purchases', {
-        method: 'POST',
+      const endpoint = editingPurchase ? `/api/purchases/${editingPurchase.id}` : '/api/purchases';
+      const method = editingPurchase ? 'PATCH' : 'POST';
+
+      const res = await apiFetch<{ purchase: PurchaseOrder }>(endpoint, {
+        method,
         body: JSON.stringify({
           supplierId,
           supplierInvoiceRef,
@@ -212,9 +342,10 @@ export function NewPurchaseModal({
           })),
         }),
       });
-      onCreated(res.purchase);
+      onDirtyChange?.(false);
+      onCreated(res.purchase, Boolean(editingPurchase));
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'تعذر حفظ فاتورة المشتريات');
+      showValidationError(err instanceof Error ? err.message : 'تعذر حفظ فاتورة المشتريات');
     } finally {
       setSubmitting(false);
     }
@@ -227,22 +358,40 @@ export function NewPurchaseModal({
         className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 space-y-4 max-h-[92vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
-          <h3 className="font-display text-base font-bold flex items-center gap-2">
-            <PackageCheck className="h-4 w-4 text-emerald-600" />
-            <span>تسجيل فاتورة مشتريات وتوريد للمخزون</span>
+          <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            {editingPurchase ? (
+              <Edit3 className="h-4 w-4 text-amber-600" />
+            ) : (
+              <PackageCheck className="h-4 w-4 text-emerald-600" />
+            )}
+            <span>
+              {editingPurchase
+                ? `تعديل فاتورة المشتريات ${editingPurchase.purchaseNumber}`
+                : 'تسجيل فاتورة مشتريات وتوريد للمخزون'}
+            </span>
           </h3>
-          <button type="button" onClick={onClose}>
+          <button type="button" onClick={handleRequestClose}>
             <X className="h-4 w-4 text-slate-400" />
           </button>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
           <div>
-            <label className="block font-semibold mb-1">المورد</label>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label className="font-semibold text-slate-700 dark:text-slate-200">المورد</label>
+              <button
+                type="button"
+                onClick={() => setShowQuickAddSupplier(true)}
+                className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+              >
+                <Building2 className="h-3 w-3" />
+                <span>+ مورد جديد</span>
+              </button>
+            </div>
             <SearchableSelect
               value={supplierId}
               onChange={setSupplierId}
-              options={suppliers.map((s) => ({
+              options={effectiveSuppliers.map((s) => ({
                 value: s.id,
                 label: s.name,
                 sublabel: `${s.category} · رصيد: ${formatEGP(s.balanceDue)}`,
@@ -253,17 +402,17 @@ export function NewPurchaseModal({
           </div>
 
           <div>
-            <label className="block font-semibold mb-1">رقم فاتورة المورد (اختياري)</label>
+            <label className="block font-semibold mb-1 text-slate-700 dark:text-slate-200">رقم فاتورة المورد (اختياري)</label>
             <input
               value={supplierInvoiceRef}
               onChange={(e) => setSupplierInvoiceRef(e.target.value)}
               placeholder="مثال: INV-5091"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
           <div>
-            <label className="block font-semibold mb-1">طريقة السداد</label>
+            <label className="block font-semibold mb-1 text-slate-700 dark:text-slate-200">طريقة السداد</label>
             <SearchableSelect
               value={paymentSource}
               onChange={(v) => setPaymentSource(v as 'cash' | 'bank_transfer' | 'credit')}
@@ -331,14 +480,14 @@ export function NewPurchaseModal({
         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60 space-y-3">
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex-1 min-w-[240px]">
-              <label className="block text-xs font-semibold mb-1">إضافة صنف لفاتورة التوريد</label>
+              <label className="block text-xs font-semibold mb-1 text-slate-700 dark:text-slate-200">إضافة صنف لفاتورة التوريد</label>
               <SearchableSelect
                 value={pickerProductId}
                 onChange={(val) => {
                   setPickerProductId(val);
                   handleAddDraftProduct(val);
                 }}
-                options={products.map((p) => ({
+                options={effectiveProducts.map((p) => ({
                   value: p.id,
                   label: p.name,
                   sublabel: `الرصيد: ${formatNum(p.stockQty)} ${p.unit} · آخر تكلفة: ${formatEGP(p.currentCostPrice)}`,
@@ -350,10 +499,18 @@ export function NewPurchaseModal({
             <button
               type="button"
               onClick={() => handleAddDraftProduct(pickerProductId)}
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>إضافة للجدول</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowQuickAddProduct(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200"
+            >
+              <PackagePlus className="h-3.5 w-3.5" />
+              <span>+ صنف جديد</span>
             </button>
           </div>
 
@@ -385,7 +542,7 @@ export function NewPurchaseModal({
                         : '0';
                     return (
                       <tr key={it.productId} className={isLoss ? 'bg-amber-50/60 dark:bg-amber-950/20' : ''}>
-                        <td className="px-2.5 py-2 font-semibold">{it.productName}</td>
+                        <td className="px-2.5 py-2 font-semibold text-slate-900 dark:text-white">{it.productName}</td>
                         <td className="px-2.5 py-2">
                           <input
                             type="number"
@@ -401,7 +558,7 @@ export function NewPurchaseModal({
                                 )
                               )
                             }
-                            className="w-20 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                            className="w-20 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                           />
                         </td>
                         <td className="px-2.5 py-2">
@@ -419,7 +576,7 @@ export function NewPurchaseModal({
                                 )
                               )
                             }
-                            className="w-24 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                            className="w-24 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                           />
                         </td>
                         <td className="px-2.5 py-2">
@@ -438,7 +595,7 @@ export function NewPurchaseModal({
                                   )
                                 )
                               }
-                              className="w-24 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                              className="w-24 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                             />
                             <span
                               className={`font-mono-num text-[11px] font-semibold ${
@@ -463,7 +620,7 @@ export function NewPurchaseModal({
                               )
                             }
                             placeholder="LOT-..."
-                            className="w-24 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                            className="w-24 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                           />
                         </td>
                         <td className="px-2.5 py-2">
@@ -479,7 +636,7 @@ export function NewPurchaseModal({
                                 )
                               )
                             }
-                            className="rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                            className="rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                           />
                         </td>
                         <td className="px-2.5 py-2 font-mono-num font-bold">
@@ -514,7 +671,7 @@ export function NewPurchaseModal({
           </div>
 
           <div>
-            <label className="block font-semibold mb-1">المبلغ المدفوع للمورد الآن</label>
+            <label className="block font-semibold mb-1 text-slate-700 dark:text-slate-200">المبلغ المدفوع للمورد الآن</label>
             <input
               type="number"
               min={0}
@@ -523,28 +680,39 @@ export function NewPurchaseModal({
               disabled={paymentSource === 'credit'}
               value={paymentSource === 'credit' ? 0 : paidAmount === '' ? draftTotal : paidAmount}
               onChange={(e) => setPaidAmount(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
           <div>
-            <label className="block font-semibold mb-1">ملاحظات</label>
+            <label className="block font-semibold mb-1 text-slate-700 dark:text-slate-200">ملاحظات</label>
             <input
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="تفاصيل الشحنة أو المندوب..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
         </div>
 
-        {errMsg && <div className="text-xs font-medium text-rose-600">{errMsg}</div>}
+        {errMsg && (
+          <div
+            ref={errBannerRef}
+            role="alert"
+            className="flex items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
+          >
+            <span>{errMsg}</span>
+            <button type="button" onClick={() => setErrMsg(null)}>
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         <div className="flex justify-end gap-2 pt-1">
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+            onClick={handleRequestClose}
+            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             إلغاء
           </button>
@@ -553,10 +721,72 @@ export function NewPurchaseModal({
             disabled={submitting || draftItems.length === 0}
             className="rounded-lg bg-emerald-600 px-6 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
           >
-            {submitting ? 'جاري التوريد...' : 'اعتماد فاتورة المشتريات وتوريد المخزون'}
+            {submitting
+              ? 'جاري الحفظ...'
+              : editingPurchase
+                ? 'حفظ تعديلات فاتورة المشتريات'
+                : 'اعتماد فاتورة المشتريات وتوريد المخزون'}
           </button>
         </div>
       </form>
+
+      {confirmDiscardOpen && (
+        <div className="no-print fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/65 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900 space-y-4">
+            <h4 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              تغييرات غير محفوظة في فاتورة المشتريات
+            </h4>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              قمت بتعديل بيانات في فاتورة التوريد ولم يتم حفظها بعد. هل تريد تجاهل التعديلات وإغلاق النافذة؟
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscardOpen(false)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                متابعة التحرير
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDiscardOpen(false);
+                  onDirtyChange?.(false);
+                  onClose();
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
+              >
+                تجاهل التعديلات وإغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <QuickAddSupplierModal
+        open={showQuickAddSupplier}
+        onClose={() => setShowQuickAddSupplier(false)}
+        apiFetch={apiFetch}
+        onCreated={(sup) => {
+          setLocalCreatedSuppliers((prev) => [sup, ...prev.filter((s) => s.id !== sup.id)]);
+          setSupplierId(sup.id);
+          onEntityCreated?.(`تمت إضافة المورد (${sup.name}) وتحديده في فاتورة التوريد`);
+        }}
+      />
+
+      <QuickAddProductModal
+        open={showQuickAddProduct}
+        onClose={() => setShowQuickAddProduct(false)}
+        activeActivity={activeActivity}
+        suppliers={effectiveSuppliers}
+        apiFetch={apiFetch}
+        onCreated={(prod) => {
+          setLocalCreatedProducts((prev) => [prod, ...prev.filter((p) => p.id !== prod.id)]);
+          setPickerProductId(prod.id);
+          handleAddDraftProduct(prod.id, prod);
+          onEntityCreated?.(`تمت إضافة الصنف (${prod.name}) وإدراجه في جدول التوريد`);
+        }}
+      />
     </div>
   );
 }

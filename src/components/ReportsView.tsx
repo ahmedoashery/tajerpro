@@ -1,19 +1,23 @@
 import {
   Calendar,
+  Copy,
   Download,
   Eye,
   FileSpreadsheet,
   Filter,
   Image as ImageIcon,
+  Package,
   Printer,
   RefreshCw,
   Search,
+  TrendingUp,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePrint } from '../context/PrintContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
+import { useSectionPrefs } from '../hooks/useSectionPrefs';
 import type {
   Customer,
   CustomReportTabularResult,
@@ -56,7 +60,9 @@ import {
   InfiniteTableFooter,
   useExcelTableFilter,
 } from './ui/ExcelColumnFilter';
+import { RowContextMenu, type RowContextMenuState } from './ui/RowContextMenu';
 import { SearchableSelect } from './ui/SearchableSelect';
+import { ViewCustomizerBar } from './ui/ViewCustomizerBar';
 
 interface ReportsViewProps {
   activities: StoreActivityProfile[];
@@ -132,6 +138,22 @@ export function ReportsView({
   const [whatIfSummary, setWhatIfSummary] = useState<WhatIfSimulationSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<RowContextMenuState<
+    | { table: 'profit'; row: ReportsPayload['productProfitRows'][number] }
+    | { table: 'inv'; row: ReportsPayload['inventoryReport']['rows'][number] }
+  > | null>(null);
+
+  const profitTableScrollRef = useRef<HTMLDivElement>(null);
+  const invTableScrollRef = useRef<HTMLDivElement>(null);
+
+  const reportSections = useMemo(
+    () => [
+      { id: 'filters_bar', label: 'شريط التصفية والفترة', defaultVisible: true },
+      { id: 'summary_kpis', label: 'بطاقات المؤشرات الإجمالية', defaultVisible: true },
+    ],
+    []
+  );
+  const sectionPrefs = useSectionPrefs('reports', reportSections);
 
   const effectivePerms = useMemo(() => {
     if (rolePermissions) return getEffectivePermissions(currentUser, rolePermissions);
@@ -705,7 +727,8 @@ export function ReportsView({
   const profitExcel = useExcelTableFilter(baseProfitRows, profitColumns);
   const profitScroll = useInfiniteScroll(profitExcel.filteredRows, {
     batchSize: 15,
-    resetKey: `profit-${debouncedTableSearch}-${profitExcel.activeFilterKeys.join(',')}-${profitExcel.sortState.columnKey}-${profitExcel.sortState.direction}`,
+    rootRef: profitTableScrollRef,
+    resetKey: `profit-${subTab}-${debouncedTableSearch}-${profitExcel.activeFilterKeys.join(',')}-${profitExcel.sortState.columnKey}-${profitExcel.sortState.direction}`,
   });
 
   const baseInvRows = useMemo(() => {
@@ -753,211 +776,238 @@ export function ReportsView({
   const invExcel = useExcelTableFilter(baseInvRows, invColumns);
   const invScroll = useInfiniteScroll(invExcel.filteredRows, {
     batchSize: 15,
-    resetKey: `inv-${invStatusFilter}-${debouncedTableSearch}-${invExcel.activeFilterKeys.join(',')}-${invExcel.sortState.columnKey}-${invExcel.sortState.direction}`,
+    rootRef: invTableScrollRef,
+    resetKey: `inv-${subTab}-${invStatusFilter}-${debouncedTableSearch}-${invExcel.activeFilterKeys.join(',')}-${invExcel.sortState.columnKey}-${invExcel.sortState.direction}`,
   });
 
   return (
-    <div className="space-y-5">
-      {/* Filter & Export Header */}
-      <section className="no-print rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 dark:border-slate-800 dark:bg-slate-900 space-y-3.5">
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
-              {(
-                [
-                  ['daily', 'يومي'],
-                  ['monthly', 'شهري'],
-                  ['yearly', 'سنوي'],
-                ] as const
-              ).map(([pId, pLabel]) => (
-                <button
-                  key={pId}
-                  type="button"
-                  onClick={() => setPeriod(pId)}
-                  className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    period === pId
-                      ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
-                  }`}
-                >
-                  {pLabel}
-                </button>
-              ))}
-            </div>
+    <div className="space-y-4">
+      <div className="no-print">
+        <ViewCustomizerBar
+          label="تخصيص واجهة التقارير"
+          sections={reportSections}
+          isVisible={sectionPrefs.isVisible}
+          onToggle={sectionPrefs.toggleSection}
+          onShowAll={sectionPrefs.showAll}
+          onReset={sectionPrefs.resetSections}
+        />
+      </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto sm:min-w-[230px]">
-              <Filter className="h-4 w-4 text-slate-400 shrink-0" />
-              <div className="flex-1">
-                <SearchableSelect
-                  value={activityFilter}
-                  onChange={(val) => setActivityFilter(val as StoreActivityId | 'all')}
-                  options={activitySelectOptions}
-                  searchPlaceholder="ابحث في الأنشطة..."
+      {/* Responsive Filter & Export Header */}
+      <section className="no-print rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 dark:border-slate-800 dark:bg-slate-900 space-y-3.5">
+        {sectionPrefs.isVisible('filters_bar') && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-12 xl:items-center">
+              {/* Period Granularity */}
+              <div className="xl:col-span-3 flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800 w-full">
+                {(
+                  [
+                    ['daily', 'يومي'],
+                    ['monthly', 'شهري'],
+                    ['yearly', 'سنوي'],
+                  ] as const
+                ).map(([pId, pLabel]) => (
+                  <button
+                    key={pId}
+                    type="button"
+                    onClick={() => setPeriod(pId)}
+                    className={`flex-1 min-h-[36px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      period === pId
+                        ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {pLabel}
+                  </button>
+                ))}
+              </div>
+
+              {/* Activity Filter */}
+              <div className="xl:col-span-4 flex items-center gap-2 min-w-0">
+                <Filter className="h-4 w-4 text-slate-400 shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <SearchableSelect
+                    value={activityFilter}
+                    onChange={(val) => setActivityFilter(val as StoreActivityId | 'all')}
+                    options={activitySelectOptions}
+                    searchPlaceholder="ابحث في الأنشطة..."
+                  />
+                </div>
+              </div>
+
+              {/* Date Range Pickers */}
+              <div className="md:col-span-2 xl:col-span-5 grid grid-cols-1 sm:grid-cols-[auto_1fr_auto_1fr] items-center gap-2 text-xs">
+                <Calendar className="h-4 w-4 text-slate-400 hidden sm:block shrink-0" />
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  aria-label="من تاريخ"
+                  className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+                <span className="text-slate-500 dark:text-slate-400 text-center hidden sm:inline">إلى</span>
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  aria-label="إلى تاريخ"
+                  className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto">
-              <Calendar className="h-4 w-4 text-slate-400 hidden sm:inline" />
-              <input
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                aria-label="من تاريخ"
-                className="flex-1 sm:flex-none rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
-              <span className="text-slate-400">إلى</span>
-              <input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                aria-label="إلى تاريخ"
-                className="flex-1 sm:flex-none rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
-              {(
-                [
-                  ['today', 'اليوم'],
-                  ['7d', '7 أيام'],
-                  ['month', 'هذا الشهر'],
-                  ['prev_month', 'الشهر الماضي'],
-                ] as const
-              ).map(([preset, lbl]) => (
+            {/* Quick Date Presets + Export/Print Toolbar */}
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ['today', 'اليوم'],
+                    ['7d', 'آخر 7 أيام'],
+                    ['month', 'هذا الشهر'],
+                    ['prev_month', 'الشهر الماضي'],
+                  ] as const
+                ).map(([preset, lbl]) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      const now = new Date();
+                      const fmt = (d: Date) =>
+                        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+                          d.getDate()
+                        ).padStart(2, '0')}`;
+                      if (preset === 'today') {
+                        const t = fmt(now);
+                        setFromDate(t);
+                        setToDate(t);
+                      } else if (preset === '7d') {
+                        const s = new Date(now);
+                        s.setDate(now.getDate() - 6);
+                        setFromDate(fmt(s));
+                        setToDate(fmt(now));
+                      } else if (preset === 'month') {
+                        setFromDate(fmt(new Date(now.getFullYear(), now.getMonth(), 1)));
+                        setToDate(fmt(now));
+                      } else {
+                        const firstPrev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+                        const lastPrev = new Date(now.getFullYear(), now.getMonth(), 0);
+                        setFromDate(fmt(firstPrev));
+                        setToDate(fmt(lastPrev));
+                      }
+                    }}
+                    className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
+                  >
+                    {lbl}
+                  </button>
+                ))}
+                {(fromDate || toDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFromDate('');
+                      setToDate('');
+                    }}
+                    className="col-span-2 sm:col-span-1 min-h-[34px] rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300 dark:hover:bg-rose-950/60 whitespace-nowrap"
+                  >
+                    مسح التاريخ (الكل)
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2">
                 <button
-                  key={preset}
+                  type="button"
+                  onClick={loadReports}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  <span>تحديث</span>
+                </button>
+                <button
                   type="button"
                   onClick={() => {
-                    const now = new Date();
-                    const fmt = (d: Date) =>
-                      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-                        d.getDate()
-                      ).padStart(2, '0')}`;
-                    if (preset === 'today') {
-                      const t = fmt(now);
-                      setFromDate(t);
-                      setToDate(t);
-                    } else if (preset === '7d') {
-                      const s = new Date(now);
-                      s.setDate(now.getDate() - 6);
-                      setFromDate(fmt(s));
-                      setToDate(fmt(now));
-                    } else if (preset === 'month') {
-                      setFromDate(fmt(new Date(now.getFullYear(), now.getMonth(), 1)));
-                      setToDate(fmt(now));
-                    } else {
-                      const firstPrev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-                      const lastPrev = new Date(now.getFullYear(), now.getMonth(), 0);
-                      setFromDate(fmt(firstPrev));
-                      setToDate(fmt(lastPrev));
-                    }
+                    const payload = buildReportPrintPayload();
+                    if (payload) openPrintPreview(payload);
                   }}
-                  className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                  disabled={!report || (subTab === 'custom_report' && !customReportResult)}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
                 >
-                  {lbl}
+                  <Eye className="h-3.5 w-3.5" />
+                  <span>معاينة</span>
                 </button>
-              ))}
-              {(fromDate || toDate) && (
                 <button
                   type="button"
                   onClick={() => {
-                    setFromDate('');
-                    setToDate('');
+                    const payload = buildReportPrintPayload();
+                    if (payload) printDocument(payload);
                   }}
-                  className="text-xs font-medium text-rose-600 hover:underline dark:text-rose-400"
+                  disabled={!report || (subTab === 'custom_report' && !customReportResult)}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-700 dark:hover:bg-slate-600 whitespace-nowrap"
                 >
-                  الكل
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>طباعة</span>
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const payload = buildReportPrintPayload();
+                    if (payload) exportDocumentAsPdf(payload, `تقرير-${subTab}-${period}.pdf`);
+                  }}
+                  disabled={!report || exporting || (subTab === 'custom_report' && !customReportResult)}
+                  className="flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <span>{exporting ? '...' : 'PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const payload = buildReportPrintPayload();
+                    if (payload) exportDocumentAsPng(payload, `تقرير-${subTab}-${period}.png`);
+                  }}
+                  disabled={!report || exporting || (subTab === 'custom_report' && !customReportResult)}
+                  className="flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  <span>PNG</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportXlsx}
+                  disabled={!report}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" />
+                  <span>XLSX</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  disabled={!report}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>CSV</span>
+                </button>
+              </div>
             </div>
           </div>
-
-          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={loadReports}
-              className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>تحديث</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const payload = buildReportPrintPayload();
-                if (payload) openPrintPreview(payload);
-              }}
-              disabled={!report || (subTab === 'custom_report' && !customReportResult)}
-              className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <Eye className="h-3.5 w-3.5" />
-              <span>معاينة</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const payload = buildReportPrintPayload();
-                if (payload) printDocument(payload);
-              }}
-              disabled={!report || (subTab === 'custom_report' && !customReportResult)}
-              className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-700 dark:hover:bg-slate-600"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              <span>طباعة</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const payload = buildReportPrintPayload();
-                if (payload) exportDocumentAsPdf(payload, `تقرير-${subTab}-${period}.pdf`);
-              }}
-              disabled={!report || exporting || (subTab === 'custom_report' && !customReportResult)}
-              className="flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"
-            >
-              <span>{exporting ? '...' : 'PDF'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const payload = buildReportPrintPayload();
-                if (payload) exportDocumentAsPng(payload, `تقرير-${subTab}-${period}.png`);
-              }}
-              disabled={!report || exporting || (subTab === 'custom_report' && !customReportResult)}
-              className="flex min-h-[40px] items-center justify-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"
-            >
-              <ImageIcon className="h-3.5 w-3.5" />
-              <span>PNG</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportXlsx}
-              disabled={!report}
-              className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              <span>XLSX</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              disabled={!report}
-              className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>CSV</span>
-            </button>
-          </div>
-        </div>
+        )}
 
         {/* Sub-Report Tabs — horizontally scrollable on mobile */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-slate-100 pt-3 dark:border-slate-800">
+        <div
+          className={`flex items-center gap-1.5 overflow-x-auto no-scrollbar ${
+            sectionPrefs.isVisible('filters_bar') ? 'border-t border-slate-100 pt-3 dark:border-slate-800' : ''
+          }`}
+        >
           {SUB_TABS.map(({ id, label }) => (
             <button
               key={id}
               type="button"
               onClick={() => setSubTab(id)}
-              className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
                 subTab === id
-                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/30'
-                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/40'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
               {label}
@@ -981,6 +1031,7 @@ export function ReportsView({
       {report && (
         <>
           {/* Shared Period Summary KPI Strip */}
+          {sectionPrefs.isVisible('summary_kpis') && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between gap-2">
@@ -1001,14 +1052,14 @@ export function ReportsView({
               <div className="mt-1 font-mono-num text-xl font-bold text-slate-900 dark:text-white">
                 {formatEGP(report.totals.revenue)}
               </div>
-              <div className="mt-1 text-xs text-slate-500">
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 <span className="font-mono-num">{report.totals.invoiceCount}</span> فاتورة مباعة
                 {report.periodComparison && report.periodComparison.invoiceCountDeltaPercent !== null && (
                   <span
                     className={`font-mono-num mr-1 ${
                       report.periodComparison.invoiceCountDeltaPercent >= 0
-                        ? 'text-emerald-600'
-                        : 'text-rose-600'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
                     }`}
                   >
                     ({report.periodComparison.invoiceCountDeltaPercent >= 0 ? '+' : ''}
@@ -1024,7 +1075,7 @@ export function ReportsView({
               <div className="mt-1 font-mono-num text-xl font-bold text-slate-900 dark:text-white">
                 {canViewProfits ? formatEGP(report.totals.cost) : 'مقيد حسب الصلاحية'}
               </div>
-              <div className="mt-1 text-xs text-slate-500">محسوبة بتكلفة كل فاتورة يوم صدورها</div>
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">محسوبة بتكلفة كل فاتورة يوم صدورها</div>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
@@ -1048,7 +1099,7 @@ export function ReportsView({
               <div className="mt-1 font-mono-num text-xl font-bold text-emerald-600 dark:text-emerald-400">
                 {canViewProfits ? formatEGP(report.totals.profit) : 'مقيد حسب الصلاحية'}
               </div>
-              <div className="mt-1 text-xs text-slate-500">
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 هامش الربح الإجمالي:{' '}
                 <span className="font-mono-num">{canViewProfits ? `${report.totals.marginPercent}%` : '—'}</span>
               </div>
@@ -1057,17 +1108,18 @@ export function ReportsView({
             <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
               <div className="text-xs text-slate-500 dark:text-slate-400">ملخص صحة المخزون</div>
               <div className="mt-1 font-mono-num text-sm font-bold text-slate-900 dark:text-white space-x-2 space-x-reverse">
-                <span className="text-emerald-600">{report.inventoryReport.counts.available} متوفر</span>
+                <span className="text-emerald-600 dark:text-emerald-400">{report.inventoryReport.counts.available} متوفر</span>
                 <span>·</span>
-                <span className="text-amber-600">{report.inventoryReport.counts.low} ناقص</span>
+                <span className="text-amber-600 dark:text-amber-400">{report.inventoryReport.counts.low} ناقص</span>
                 <span>·</span>
-                <span className="text-sky-600">{report.inventoryReport.counts.overstock} فوق الحد</span>
+                <span className="text-sky-600 dark:text-sky-400">{report.inventoryReport.counts.overstock} فوق الحد</span>
               </div>
-              <div className="mt-1 text-xs text-rose-600 font-mono-num">
+              <div className="mt-1 text-xs text-rose-600 dark:text-rose-400 font-mono-num">
                 {report.inventoryReport.counts.out} أصناف نفذت بالكامل
               </div>
             </div>
           </div>
+          )}
 
           {subTab === 'executive_overview' && (
             <ExecutiveOverviewTab
@@ -1204,20 +1256,20 @@ export function ReportsView({
                     value={tableSearch}
                     onChange={(e) => setTableSearch(e.target.value)}
                     placeholder="بحث فوري في أرباح الأصناف..."
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-7 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-7 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                   {tableSearch && (
                     <button
                       type="button"
                       onClick={() => setTableSearch('')}
-                      className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400"
+                      className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400">
-                  يحسب الربح بتاريخ الفاتورة دون تأثر بتغييرات الأسعار اللاحقة
+                  يحسب الربح بتاريخ الفاتورة دون تأثر بتغييرات الأسعار اللاحقة (انقر بالزر الأيمن لخيارات الصنف)
                 </div>
               </div>
 
@@ -1232,9 +1284,9 @@ export function ReportsView({
               />
 
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-                <div className="overflow-x-auto">
+                <div ref={profitTableScrollRef} className="overflow-auto max-h-[460px]">
                   <table className="w-full text-right text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+                    <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                       <tr>
                         <th className="px-4 py-3">
                           <ExcelColumnHeader
@@ -1318,15 +1370,26 @@ export function ReportsView({
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {profitScroll.visibleItems.map((row) => (
-                        <tr key={row.productId} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <tr
+                          key={row.productId}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setContextMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              data: { table: 'profit', row },
+                            });
+                          }}
+                          className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                        >
                           <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
                             {row.productName}
                           </td>
-                          <td className="px-4 py-3 text-xs text-slate-500">
+                          <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
                             {activityNameMap.get(row.activityId) || row.activityId}
                           </td>
-                          <td className="px-4 py-3 font-mono-num">{formatNum(row.qtySold)}</td>
-                          <td className="px-4 py-3 font-mono-num font-semibold">{formatEGP(row.revenue)}</td>
+                          <td className="px-4 py-3 font-mono-num text-slate-800 dark:text-slate-200">{formatNum(row.qtySold)}</td>
+                          <td className="px-4 py-3 font-mono-num font-semibold text-slate-900 dark:text-slate-100">{formatEGP(row.revenue)}</td>
                           {canViewProfits && (
                             <td className="px-4 py-3 font-mono-num text-slate-600 dark:text-slate-400">
                               {formatEGP(row.historicalCost)}
@@ -1338,7 +1401,7 @@ export function ReportsView({
                             </td>
                           )}
                           {canViewProfits && (
-                            <td className="px-4 py-3 font-mono-num text-xs">{row.marginPercent}%</td>
+                            <td className="px-4 py-3 font-mono-num text-xs text-slate-700 dark:text-slate-300">{row.marginPercent}%</td>
                           )}
                           <td className="px-4 py-3 text-xs">
                             {row.priceBatchCount > 1 ? (
@@ -1346,7 +1409,7 @@ export function ReportsView({
                                 {row.priceBatchCount} أسعار مختلفة تاريخياً
                               </span>
                             ) : (
-                              <span className="text-slate-500 font-mono-num">سعر واحد ثابت</span>
+                              <span className="text-slate-500 dark:text-slate-400 font-mono-num">سعر واحد ثابت</span>
                             )}
                           </td>
                         </tr>
@@ -1400,13 +1463,13 @@ export function ReportsView({
                     value={tableSearch}
                     onChange={(e) => setTableSearch(e.target.value)}
                     placeholder="بحث في أصناف المخزون..."
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-7 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-7 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                   {tableSearch && (
                     <button
                       type="button"
                       onClick={() => setTableSearch('')}
-                      className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400"
+                      className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -1425,9 +1488,9 @@ export function ReportsView({
               />
 
               <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-                <div className="overflow-x-auto">
+                <div ref={invTableScrollRef} className="overflow-auto max-h-[460px]">
                   <table className="w-full text-right text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+                    <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                       <tr>
                         <th className="px-4 py-3">
                           <ExcelColumnHeader
@@ -1510,27 +1573,38 @@ export function ReportsView({
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {invScroll.visibleItems.map((row) => (
-                        <tr key={row.product.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <tr
+                          key={row.product.id}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setContextMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              data: { table: 'inv', row },
+                            });
+                          }}
+                          className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                        >
                           <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
                             {row.product.name}
                           </td>
-                          <td className="px-4 py-3 text-xs text-slate-500">
+                          <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
                             {activityNameMap.get(row.product.activityId) || row.product.activityId}
                           </td>
-                          <td className="px-4 py-3 font-mono-num font-bold">
+                          <td className="px-4 py-3 font-mono-num font-bold text-slate-800 dark:text-slate-200">
                             {formatNum(row.product.stockQty)} {row.product.unit}
                           </td>
-                          <td className="px-4 py-3 font-mono-num text-xs text-slate-500">
+                          <td className="px-4 py-3 font-mono-num text-xs text-slate-500 dark:text-slate-400">
                             أدنى {row.product.minStockAlert} / أقصى {row.product.maxStockLimit}
                           </td>
                           <td className="px-4 py-3 text-xs font-semibold">
-                            {row.status === 'out' && <span className="text-rose-600">نفذ</span>}
-                            {row.status === 'low' && <span className="text-amber-600">ناقص</span>}
-                            {row.status === 'overstock' && <span className="text-sky-600">فوق الحد</span>}
-                            {row.status === 'available' && <span className="text-emerald-600">متوفر</span>}
+                            {row.status === 'out' && <span className="text-rose-600 dark:text-rose-400">نفذ</span>}
+                            {row.status === 'low' && <span className="text-amber-600 dark:text-amber-400">ناقص</span>}
+                            {row.status === 'overstock' && <span className="text-sky-600 dark:text-sky-400">فوق الحد</span>}
+                            {row.status === 'available' && <span className="text-emerald-600 dark:text-emerald-400">متوفر</span>}
                           </td>
                           {canViewProfits && (
-                            <td className="px-4 py-3 font-mono-num">{formatEGP(row.stockValueAtCost)}</td>
+                            <td className="px-4 py-3 font-mono-num text-slate-700 dark:text-slate-300">{formatEGP(row.stockValueAtCost)}</td>
                           )}
                           <td className="px-4 py-3 font-mono-num font-semibold text-slate-900 dark:text-white">
                             {formatEGP(row.stockValueAtSale)}
@@ -1628,6 +1702,102 @@ export function ReportsView({
             </div>
           )}
         </>
+      )}
+
+      {contextMenu && (
+        <RowContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={
+            contextMenu.data.table === 'profit'
+              ? contextMenu.data.row.productName
+              : contextMenu.data.row.product.name
+          }
+          subtitle={
+            contextMenu.data.table === 'profit'
+              ? `الكمية المباعة: ${formatNum(contextMenu.data.row.qtySold)}`
+              : `المتاح: ${formatNum(contextMenu.data.row.product.stockQty)} ${contextMenu.data.row.product.unit}`
+          }
+          onClose={() => setContextMenu(null)}
+          items={
+            contextMenu.data.table === 'profit'
+              ? [
+                  {
+                    id: 'copy-name',
+                    label: 'نسخ اسم الصنف',
+                    icon: <Copy className="h-3.5 w-3.5" />,
+                    onClick: () => {
+                      if (contextMenu.data.table === 'profit') {
+                        navigator.clipboard?.writeText(contextMenu.data.row.productName).catch(() => undefined);
+                      }
+                    },
+                  },
+                  {
+                    id: 'filter-name',
+                    label: 'تصفية الجدول بهذا الصنف',
+                    icon: <Search className="h-3.5 w-3.5" />,
+                    onClick: () => {
+                      if (contextMenu.data.table === 'profit') {
+                        setTableSearch(contextMenu.data.row.productName);
+                      }
+                    },
+                  },
+                  {
+                    id: 'go-inv',
+                    label: 'عرض حالة الصنف بالمخزون',
+                    icon: <Package className="h-3.5 w-3.5" />,
+                    dividerBefore: true,
+                    onClick: () => {
+                      if (contextMenu.data.table === 'profit') {
+                        setTableSearch(contextMenu.data.row.productName);
+                        setInvStatusFilter('all');
+                        setSubTab('inventory_health');
+                      }
+                    },
+                  },
+                ]
+              : [
+                  {
+                    id: 'copy-name',
+                    label: 'نسخ اسم الصنف',
+                    icon: <Copy className="h-3.5 w-3.5" />,
+                    onClick: () => {
+                      if (contextMenu.data.table === 'inv') {
+                        navigator.clipboard?.writeText(contextMenu.data.row.product.name).catch(() => undefined);
+                      }
+                    },
+                  },
+                  ...(contextMenu.data.row.product.barcode
+                    ? [
+                        {
+                          id: 'copy-barcode',
+                          label: 'نسخ الباركود',
+                          icon: <Copy className="h-3.5 w-3.5" />,
+                          onClick: () => {
+                            if (contextMenu.data.table === 'inv') {
+                              navigator.clipboard
+                                ?.writeText(contextMenu.data.row.product.barcode)
+                                .catch(() => undefined);
+                            }
+                          },
+                        },
+                      ]
+                    : []),
+                  {
+                    id: 'go-profit',
+                    label: 'عرض تقرير أرباح الصنف',
+                    icon: <TrendingUp className="h-3.5 w-3.5" />,
+                    dividerBefore: true,
+                    onClick: () => {
+                      if (contextMenu.data.table === 'inv') {
+                        setTableSearch(contextMenu.data.row.product.name);
+                        setSubTab('product_profit');
+                      }
+                    },
+                  },
+                ]
+          }
+        />
       )}
     </div>
   );

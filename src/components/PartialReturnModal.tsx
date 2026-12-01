@@ -179,7 +179,7 @@ export function PartialReturnModal({
               <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
                 مرتجع جزئي / استبدال — {invoice.invoiceNumber}
               </h3>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 العميل: {invoice.customerName} · الصافي المتاح حالياً:{' '}
                 <span className="font-mono-num font-bold text-slate-800 dark:text-slate-200">
                   {formatEGP(invoice.grandTotal)}
@@ -233,7 +233,7 @@ export function PartialReturnModal({
                   <div key={it.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
                     <div className="min-w-[180px] flex-1">
                       <div className="text-sm font-bold text-slate-900 dark:text-white">{it.productName}</div>
-                      <div className="text-xs text-slate-500 font-mono-num">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
                         مباع: {formatNum(it.quantity)} {it.unit}
                         {alreadyReturned > 0 ? ` · مسترجع سابقاً: ${formatNum(alreadyReturned)}` : ''} · متاح:{' '}
                         {formatNum(remaining)} · صافي الوحدة: {formatEGP(unitNet)}
@@ -413,9 +413,9 @@ export function PartialReturnModal({
                                 prev.map((x) => (x.product.id === line.product.id ? { ...x, quantity: q } : x))
                               );
                             }}
-                            className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-center font-mono-num"
+                            className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-center font-mono-num text-slate-900 dark:text-white"
                           />
-                          <span className="font-mono-num font-bold">{formatEGP(line.quantity * line.unitSalePrice)}</span>
+                          <span className="font-mono-num font-bold text-slate-900 dark:text-white">{formatEGP(line.quantity * line.unitSalePrice)}</span>
                           <button
                             type="button"
                             onClick={() =>
@@ -439,7 +439,7 @@ export function PartialReturnModal({
                     <select
                       value={diffMethod}
                       onChange={(e) => setDiffMethod(e.target.value as PaymentMethod)}
-                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-white"
                     >
                       <option value="cash">نقدي</option>
                       <option value="instapay">إنستا باي</option>
@@ -480,7 +480,7 @@ export function PartialReturnModal({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 text-sm font-semibold text-slate-700 dark:text-slate-300"
+              className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               إلغاء
             </button>

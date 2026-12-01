@@ -1,4 +1,4 @@
-import { defineEventHandler, readBody } from 'h3';
+import { createError, defineEventHandler, readBody } from 'h3';
 import { z } from 'zod';
 import { logSecurityAudit, requirePermission } from '../utils/crypto';
 import { getPrisma } from '../utils/prisma';
@@ -28,11 +28,30 @@ export default defineEventHandler(async (event) => {
   const body = settingsSchema.parse(await readBody(event));
   const prisma = getPrisma();
 
+  const current = await prisma.storeSettings.findUnique({ where: { id: 1 } });
+  if (
+    current &&
+    current.setupCompleted &&
+    body.activityId &&
+    body.activityId !== current.activityId
+  ) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'نوع النشاط التجاري يتم اختياره وتثبيته فقط عند إنشاء قاعدة البيانات أو إعادة تهيئتها.',
+    });
+  }
+
+  const { activityId: requestedActivityId, ...rest } = body;
+  const updateData =
+    current && !current.setupCompleted && requestedActivityId
+      ? { ...rest, activityId: requestedActivityId }
+      : rest;
+
   const updated = await prisma.storeSettings.update({
     where: { id: 1 },
-    data: body,
+    data: updateData,
   });
 
-  await logSecurityAudit(actor, 'تحديث إعدادات المتجر والسياسات والنشاط', 'settings', 'store_settings');
+  await logSecurityAudit(actor, 'تحديث إعدادات المتجر والسياسات', 'settings', 'store_settings');
   return { settings: updated };
 });

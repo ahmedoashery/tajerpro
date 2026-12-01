@@ -453,6 +453,343 @@ export class PurchasesAndStocktakeRepository {
     return { purchase, updatedProducts, movements };
   }
 
+  public updatePurchaseOrder(
+    purchaseId: string,
+    input: {
+      supplierId: string;
+      supplierInvoiceRef?: string;
+      paidAmount: number;
+      paymentSource: 'cash' | 'bank_transfer' | 'credit';
+      treasuryId?: string | null;
+      notes?: string;
+      actorName: string;
+      terminalName: string;
+      items: Array<{
+        productId: string;
+        quantity: number;
+        unitCost: number;
+        newSalePrice?: number;
+        batchCode?: string;
+        expiryDate?: string | null;
+      }>;
+    }
+  ): {
+    purchase: PurchaseOrder;
+    updatedProducts: Product[];
+    movements: StockMovement[];
+  } {
+    const existing = this.getPurchaseOrderById(purchaseId);
+    if (!existing) throw new Error('فاتورة المشتريات غير موجودة.');
+    if (
+      Number(existing.returnedTotal || 0) > 0.001 ||
+      (existing.returns && existing.returns.length > 0) ||
+      existing.items.some((it) => Number(it.returnedQuantity || 0) > 0.0001)
+    ) {
+      throw new Error('لا يمكن تعديل فاتورة مشتريات تم تسجيل مرتجع عليها للمورد.');
+    }
+    if (!input.items || input.items.length === 0) {
+      throw new Error('يجب إضافة صنف واحد على الأقل في فاتورة المشتريات.');
+    }
+
+    const supplier = this.deps.getSuppliers().find((s) => s.id === input.supplierId);
+    if (!supplier) throw new Error('المورد غير موجود.');
+
+    const settings = this.deps.getSettings();
+    const now = new Date().toISOString();
+
+    const resolvedItems: Array<{
+      id: string;
+      product: Product;
+      quantity: number;
+      unitCost: number;
+      newSalePrice?: number;
+      batchCode: string;
+      expiryDate: string | null;
+      lineTotal: number;
+    }> = [];
+
+    let grandTotal = 0;
+    const newQtyByProd = new Map<string, number>();
+    for (const raw of input.items) {
+      const prod = this.deps.getProductById(raw.productId);
+      if (!prod) throw new Error('أحد الأصناف المختارة غير موجود.');
+      const qty = Number(raw.quantity);
+      const cost = Number(raw.unitCost);
+      if (!Number.isFinite(qty) || !Number.isFinite(cost) || qty <= 0 || cost < 0) {
+        throw new Error(`الكمية أو التكلفة غير صالحة للصنف: ${prod.name}`);
+      }
+      const lineTotal = roundMoney(qty * cost);
+      grandTotal = roundMoney(grandTotal + lineTotal);
+      newQtyByProd.set(prod.id, Number(((newQtyByProd.get(prod.id) || 0) + qty).toFixed(3)));
+      resolvedItems.push({
+        id: `pi-${crypto.randomBytes(4).toString('hex')}`,
+        product: prod,
+        quantity: qty,
+        unitCost: cost,
+        newSalePrice:
+          raw.newSalePrice !== undefined &&
+          Number.isFinite(Number(raw.newSalePrice)) &&
+          Number(raw.newSalePrice) > 0
+            ? Number(raw.newSalePrice)
+            : undefined,
+        batchCode: (raw.batchCode || '').trim(),
+        expiryDate:
+          raw.expiryDate && String(raw.expiryDate).trim()
+            ? String(raw.expiryDate).trim().slice(0, 10)
+            : null,
+        lineTotal,
+      });
+    }
+
+    const oldQtyByProd = new Map<string, number>();
+    for (const oldItem of existing.items) {
+      oldQtyByProd.set(
+        oldItem.productId,
+        Number(((oldQtyByProd.get(oldItem.productId) || 0) + oldItem.quantity).toFixed(3))
+      );
+    }
+
+    const affectedProductIds = new Set<string>([...oldQtyByProd.keys(), ...newQtyByProd.keys()]);
+    if (!settings.allowNegativeStock) {
+      for (const pid of affectedProductIds) {
+        const prod = this.deps.getProductById(pid);
+        if (!prod) continue;
+        const oldQ = oldQtyByProd.get(pid) || 0;
+        const newQ = newQtyByProd.get(pid) || 0;
+        const netDelta = Number((newQ - oldQ).toFixed(3));
+        if (netDelta < 0 && prod.stockQty + netDelta < -0.0001) {
+          throw new Error(
+            `الرصيد الحالي للصنف "${prod.name}" (${prod.stockQty} ${prod.unit}) لا يكفي لتقليل كمية التوريد لأن جزءاً منها تم بيعه بالفعل.`
+          );
+        }
+      }
+    }
+
+    const actorName = (input.actorName || existing.actorName || '').trim() || 'النظام';
+    const terminalName = (input.terminalName || '').trim() || 'إدارة المشتريات';
+    const paymentSource = input.paymentSource || 'cash';
+    const rawPaid = Number(input.paidAmount ?? 0);
+    if (!Number.isFinite(rawPaid) || rawPaid < 0) {
+      throw new Error('قيمة المبلغ المدفوع غير صالحة.');
+    }
+
+    const paidAmount =
+      paymentSource === 'credit' ? 0 : roundMoney(Math.max(0, Math.min(grandTotal, rawPaid)));
+    const remainingDebt = roundMoney(Math.max(0, grandTotal - paidAmount));
+
+    const treasuries = this.deps.getTreasuries();
+    let treasury: TreasuryAccount | null = null;
+    if (paymentSource !== 'credit' && paidAmount > 0) {
+      if (input.treasuryId) {
+        treasury = treasuries.find((t) => t.id === input.treasuryId) || null;
+      }
+      if (!treasury) {
+        const preferredTypes: TreasuryType[] =
+          paymentSource === 'bank_transfer' ? ['instapay', 'bank_pos', 'wallet'] : ['cash_drawer'];
+        treasury =
+          treasuries.find((t) => t.active && preferredTypes.includes(t.type) && t.isDefault) ||
+          treasuries.find((t) => t.active && preferredTypes.includes(t.type)) ||
+          null;
+      }
+    }
+
+    const updatedProductIds: string[] = [];
+    const createdMovementIds: string[] = [];
+
+    const tx = this.db.transaction(() => {
+      // 1) Reverse previous supplier debt & treasury payout
+      this.db
+        .prepare('UPDATE suppliers SET balance_due = ROUND(MAX(0, balance_due - ?), 2) WHERE id = ?')
+        .run(existing.remainingDebt, existing.supplierId);
+
+      if (existing.paidAmount > 0 && existing.treasuryId) {
+        this.db
+          .prepare('UPDATE treasuries SET current_balance = ROUND(current_balance + ?, 2), updated_at = ? WHERE id = ?')
+          .run(existing.paidAmount, now, existing.treasuryId);
+      }
+
+      // 2) Clear previous batches, items, and purchase payout transactions
+      this.db.prepare('DELETE FROM product_batches WHERE purchase_id = ?').run(purchaseId);
+      this.db.prepare('DELETE FROM purchase_items WHERE purchase_id = ?').run(purchaseId);
+      this.db
+        .prepare('DELETE FROM payment_transactions WHERE invoice_id IS NULL AND invoice_number = ?')
+        .run(existing.purchaseNumber);
+
+      // 3) Update purchase order header
+      this.db
+        .prepare(
+          `UPDATE purchase_orders
+           SET supplier_id = ?, supplier_name = ?, supplier_invoice_ref = ?,
+               grand_total = ?, paid_amount = ?, remaining_debt = ?, payment_source = ?,
+               treasury_id = ?, treasury_name = ?, notes = ?
+           WHERE id = ?`
+        )
+        .run(
+          supplier.id,
+          supplier.name,
+          (input.supplierInvoiceRef || '').trim(),
+          grandTotal,
+          paidAmount,
+          remainingDebt,
+          paymentSource,
+          treasury?.id || null,
+          treasury?.name || '',
+          (input.notes || '').trim(),
+          purchaseId
+        );
+
+      // 4) Insert new items & batches, update product pricing
+      for (const item of resolvedItems) {
+        this.db
+          .prepare(
+            `INSERT INTO purchase_items (id, purchase_id, product_id, product_name, unit, quantity, returned_quantity, unit_cost, new_sale_price, batch_code, expiry_date, line_total)
+             VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            item.id,
+            purchaseId,
+            item.product.id,
+            item.product.name,
+            item.product.unit,
+            item.quantity,
+            item.unitCost,
+            item.newSalePrice ?? null,
+            item.batchCode,
+            item.expiryDate,
+            item.lineTotal
+          );
+
+        if (item.batchCode || item.expiryDate) {
+          this.deps.batchRepo.createBatch({
+            productId: item.product.id,
+            batchCode: item.batchCode || `LOT-${existing.purchaseNumber.slice(-4)}`,
+            expiryDate: item.expiryDate,
+            qty: item.quantity,
+            costPrice: item.unitCost,
+            supplierId: supplier.id,
+            purchaseId,
+            syncProductStock: false,
+          });
+        }
+
+        const nextSale = item.newSalePrice ?? item.product.currentSalePrice;
+        const priceChanged =
+          item.unitCost !== item.product.currentCostPrice ||
+          nextSale !== item.product.currentSalePrice;
+
+        this.db
+          .prepare(
+            `UPDATE products
+             SET current_cost_price = ?, current_sale_price = ?, supplier_id = ?, updated_at = ?
+             WHERE id = ?`
+          )
+          .run(item.unitCost, nextSale, supplier.id, now, item.product.id);
+
+        if (priceChanged) {
+          this.db
+            .prepare(
+              `INSERT INTO product_price_history (id, product_id, product_name, old_cost_price, new_cost_price, old_sale_price, new_sale_price, changed_by, reason, changed_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              `ph-${crypto.randomBytes(4).toString('hex')}`,
+              item.product.id,
+              item.product.name,
+              item.product.currentCostPrice,
+              item.unitCost,
+              item.product.currentSalePrice,
+              nextSale,
+              actorName,
+              `تعديل سعر عند تعديل فاتورة التوريد ${existing.purchaseNumber}`,
+              now
+            );
+        }
+      }
+
+      // 5) Apply net stock deltas & log net stock movements
+      for (const pid of affectedProductIds) {
+        const prod = this.deps.getProductById(pid);
+        if (!prod) continue;
+        const oldQ = oldQtyByProd.get(pid) || 0;
+        const newQ = newQtyByProd.get(pid) || 0;
+        const netDelta = Number((newQ - oldQ).toFixed(3));
+        if (Math.abs(netDelta) > 0.0001) {
+          const nextQty = Number(Math.max(0, prod.stockQty + netDelta).toFixed(3));
+          this.db
+            .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?')
+            .run(nextQty, now, prod.id);
+          const moveId = `mv-${crypto.randomBytes(4).toString('hex')}`;
+          this.db
+            .prepare(
+              `INSERT INTO stock_movements (id, product_id, product_name, delta_qty, after_qty, reason, terminal_name, actor_name, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              moveId,
+              prod.id,
+              prod.name,
+              netDelta,
+              nextQty,
+              `تعديل فاتورة توريد ${existing.purchaseNumber} — ${supplier.name}`,
+              terminalName,
+              actorName,
+              now
+            );
+          updatedProductIds.push(prod.id);
+          createdMovementIds.push(moveId);
+        } else {
+          updatedProductIds.push(prod.id);
+        }
+      }
+
+      // 6) Apply new supplier debt & treasury payout
+      this.db
+        .prepare('UPDATE suppliers SET balance_due = ROUND(balance_due + ?, 2), last_supply_at = ? WHERE id = ?')
+        .run(remainingDebt, now, supplier.id);
+
+      if (paidAmount > 0 && treasury) {
+        const txMethod: PaymentMethod =
+          treasury.type === 'instapay'
+            ? 'instapay'
+            : treasury.type === 'wallet'
+              ? 'vodafone_cash'
+              : treasury.type === 'bank_pos'
+                ? 'card'
+                : 'cash';
+
+        this.db
+          .prepare('UPDATE treasuries SET current_balance = ROUND(current_balance - ?, 2), updated_at = ? WHERE id = ?')
+          .run(paidAmount, now, treasury.id);
+
+        this.db
+          .prepare(
+            `INSERT INTO payment_transactions (id, invoice_id, invoice_number, partner_id, treasury_id, treasury_name, method, provider, amount, fee_amount, net_amount, reference_code, status, created_at)
+             VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'settled', ?)`
+          )
+          .run(
+            `tx-${crypto.randomBytes(4).toString('hex')}`,
+            existing.purchaseNumber,
+            supplier.id,
+            treasury.id,
+            treasury.name,
+            txMethod,
+            `صرف توريد (معدل) - ${supplier.name}`,
+            paidAmount,
+            paidAmount,
+            (input.supplierInvoiceRef || '').trim() || existing.purchaseNumber,
+            existing.createdAt
+          );
+      }
+    });
+
+    tx();
+
+    const purchase = this.getPurchaseOrderById(purchaseId)!;
+    const updatedProducts = updatedProductIds.map((pid) => this.deps.getProductById(pid)!);
+    const movements = createdMovementIds.map((mid) => this.deps.getMovementById(mid)!);
+    return { purchase, updatedProducts, movements };
+  }
+
   /**
    * Atomic Purchase Return to Supplier:
    * 1) Validates return quantities <= purchased - already returned, and checks stock sufficiency

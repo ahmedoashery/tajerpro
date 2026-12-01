@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type express from 'express';
 import type { PermissionKey } from '../../shared/types.ts';
 import type { StoreDatabase } from '../db/storeDatabase.ts';
@@ -173,10 +174,16 @@ export function registerScheduledReportsRoutes(
       const cronSecret = process.env.CRON_SECRET?.trim();
       if (cronSecret) {
         const authHeader = req.header('authorization') || '';
-        if (authHeader !== `Bearer ${cronSecret}`) {
+        const expected = `Bearer ${cronSecret}`;
+        const matches =
+          authHeader.length === expected.length &&
+          crypto.timingSafeEqual(Buffer.from(authHeader), Buffer.from(expected));
+        if (!matches) {
           res.status(401).json({ error: 'Unauthorized cron trigger' });
           return;
         }
+      } else {
+        if (!auth.checkActorPerm(req, res, 'manage_settings')) return;
       }
       const dispatched = await scheduler.tick();
       res.json({

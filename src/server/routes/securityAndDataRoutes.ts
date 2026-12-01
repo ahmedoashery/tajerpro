@@ -3,15 +3,33 @@ import path from 'node:path';
 import type express from 'express';
 import type { PermissionKey, UserRole } from '../../shared/types.ts';
 import {
-  MYSQL_PRODUCTION_SCHEMA_SQL,
+  listExternalMysqlDatabases,
   provisionExternalMysqlSchema,
   testExternalMysqlConnection,
+  validateMysqlDatabaseName,
 } from '../db/mysqlSchema.ts';
 import type { StoreDatabase } from '../db/storeDatabase.ts';
 import type { RealtimeHub } from '../realtime/wsHub.ts';
 import type { RouteAuthContext } from '../security/authContext.ts';
 import { SlidingWindowRateLimiter } from '../security/rateLimiter.ts';
 import { buildZipBuffer, collectDirectoryZipEntries } from '../utils/zipBuilder.ts';
+
+function sanitizeImportRows(raw: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(raw)) return [];
+  if (raw.length > 10000) {
+    throw new Error('الحد الأقصى للاستيراد في الدفعة الواحدة هو 10,000 صف.');
+  }
+  const blocked = new Set(['__proto__', 'constructor', 'prototype']);
+  return raw.map((row) => {
+    const clean: Record<string, unknown> = Object.create(null);
+    if (row && typeof row === 'object' && !Array.isArray(row)) {
+      for (const [k, v] of Object.entries(row as Record<string, unknown>)) {
+        if (!blocked.has(k)) clean[k] = v;
+      }
+    }
+    return clean;
+  });
+}
 
 /**
  * Modular Express routes for Authentication, Health/Bootstrap, Staff RBAC,
@@ -45,11 +63,16 @@ export function registerSecurityAndDataRoutes(
       res.status(code).json({ error: result.error, lockedRemainingSec: result.lockedRemainingSec });
       return;
     }
+    auth.setSessionCookie(req, res, result.token);
     res.json({ user: result.user, token: result.token });
   });
 
   app.post('/api/auth/logout', (req, res) => {
+    const token = auth.extractToken(req);
     const actor = auth.resolveActor(req);
+    if (token) {
+      storeDb.revokeAuthToken(token);
+    }
     if (actor) {
       storeDb.logAudit({
         actorUserId: actor.id,
@@ -59,6 +82,7 @@ export function registerSecurityAndDataRoutes(
         target: actor.id,
       });
     }
+    auth.clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
@@ -77,7 +101,13 @@ export function registerSecurityAndDataRoutes(
     });
   });
 
-  app.get('/api/download/nuxt-project.zip', (_req, res) => {
+  app.get('/api/download/nuxt-project.zip', (req, res) => {
+    if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
+    const actor = auth.getActorContext(req);
+    if (actor?.role !== 'owner') {
+      res.status(403).json({ error: 'تنزيل حزمة المشروع متاح لحساب مالك المحل فقط.' });
+      return;
+    }
     const nuxtDir = path.resolve(process.cwd(), 'nuxt-prisma-mysql');
     if (!fs.existsSync(nuxtDir)) {
       res.status(404).json({ error: 'مجلد مشروع Nuxt غير متوفر في هذه البيئة.' });
@@ -91,11 +121,37 @@ export function registerSecurityAndDataRoutes(
     res.send(zipBuf);
   });
 
-  app.get('/api/download/full-project.zip', (_req, res) => {
+  app.get('/api/download/windows7-project.zip', (req, res) => {
+    if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
+    const actor = auth.getActorContext(req);
+    if (actor?.role !== 'owner') {
+      res.status(403).json({ error: 'تنزيل حزمة المشروع متاح لحساب مالك المحل فقط.' });
+      return;
+    }
+    const win7Dir = path.resolve(process.cwd(), 'windows7-legacy');
+    if (!fs.existsSync(win7Dir)) {
+      res.status(404).json({ error: 'مجلد نسخة Windows 7 غير متوفر في هذه البيئة.' });
+      return;
+    }
+    const entries = collectDirectoryZipEntries(win7Dir, { prefixDir: 'tajirpro-windows7' });
+    const zipBuf = buildZipBuffer(entries);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="tajirpro-windows7.zip"');
+    res.setHeader('Content-Length', String(zipBuf.length));
+    res.send(zipBuf);
+  });
+
+  app.get('/api/download/full-project.zip', (req, res) => {
+    if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
+    const actor = auth.getActorContext(req);
+    if (actor?.role !== 'owner') {
+      res.status(403).json({ error: 'تنزيل حزمة المشروع متاح لحساب مالك المحل فقط.' });
+      return;
+    }
     const rootDir = process.cwd();
     const entries = collectDirectoryZipEntries(rootDir, {
       prefixDir: 'tajirpro-full-project',
-      extraIgnoredDirs: new Set(['nuxt-prisma-mysql']),
+      extraIgnoredDirs: new Set(['nuxt-prisma-mysql', 'windows7-legacy']),
     });
     const zipBuf = buildZipBuffer(entries);
     res.setHeader('Content-Type', 'application/zip');
@@ -117,9 +173,14 @@ export function registerSecurityAndDataRoutes(
     });
   });
 
-  app.get('/api/server/info', (_req, res) => {
+  app.get('/api/server/info', (req, res) => {
     try {
-      res.json(storeDb.getServerRuntimeInfo(wsHub.getClientCount()));
+      const actor = auth.getActorContext(req);
+      if (!actor) {
+        res.status(401).json({ error: 'مطلوب تسجيل الدخول أو إدخال رمز المالك للاطلاع على تفاصيل الخادم.' });
+        return;
+      }
+      res.json(storeDb.getServerRuntimeInfo(wsHub.getClientCount(), actor.role === 'owner'));
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'تعذر قراءة معلومات الخادم' });
     }
@@ -150,6 +211,7 @@ export function registerSecurityAndDataRoutes(
       res.status(code).json({ error: result.error, lockedRemainingSec: result.lockedRemainingSec });
       return;
     }
+    auth.setSessionCookie(req, res, result.token);
     res.json({ user: result.user, token: result.token });
   });
 
@@ -382,16 +444,46 @@ export function registerSecurityAndDataRoutes(
     res.json({ licenseKey: key });
   });
 
-  // External MySQL Connection Test, Provisioning & DB Engine Switch
+  // External MySQL Connection Test, Database Discovery & Engine Switch
+  app.post('/api/database/list-databases', async (req, res) => {
+    if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
+    const { dbDriver, host, port, user, password, ssl } = req.body || {};
+    if (dbDriver === 'sqlite') {
+      res.json({
+        ok: true,
+        driver: 'sqlite',
+        databases: storeDb.listLocalSqliteDatabases(),
+        message: 'تم جلب قائمة قواعد بيانات SQLite المتاحة بنجاح.',
+      });
+      return;
+    }
+    const result = await listExternalMysqlDatabases({
+      host: String(host || '127.0.0.1'),
+      port: Number(port || 3306),
+      user: String(user || 'root'),
+      password: String(password || ''),
+      ssl: Boolean(ssl),
+    });
+    res.status(result.ok ? 200 : 400).json({
+      ...result,
+      driver: 'mysql',
+    });
+  });
+
   app.post('/api/database/test-mysql', async (req, res) => {
     if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
     const { host, port, user, password, database, ssl, connectionLimit } = req.body || {};
+    const dbCheck = validateMysqlDatabaseName(String(database || 'tajirpro_pos'));
+    if (!dbCheck.valid) {
+      res.status(400).json({ ok: false, message: dbCheck.error });
+      return;
+    }
     const result = await testExternalMysqlConnection({
       host: String(host || '127.0.0.1'),
       port: Number(port || 3306),
       user: String(user || 'root'),
       password: String(password || ''),
-      database: String(database || 'tajirpro_pos'),
+      database: dbCheck.name,
       ssl: Boolean(ssl),
     });
     if (result.ok) {
@@ -400,7 +492,7 @@ export function registerSecurityAndDataRoutes(
           host: String(host || '127.0.0.1'),
           port: Number(port || 3306),
           user: String(user || 'root'),
-          database: String(database || 'tajirpro_pos'),
+          database: dbCheck.name,
           connected: true,
           ssl: Boolean(ssl),
           connectionLimit: Number(connectionLimit || 10),
@@ -413,12 +505,17 @@ export function registerSecurityAndDataRoutes(
   app.post('/api/database/provision-mysql', async (req, res) => {
     if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
     const { host, port, user, password, database, ssl } = req.body || {};
+    const dbCheck = validateMysqlDatabaseName(String(database || 'tajirpro_pos'));
+    if (!dbCheck.valid) {
+      res.status(400).json({ ok: false, message: dbCheck.error });
+      return;
+    }
     const result = await provisionExternalMysqlSchema({
       host: String(host || '127.0.0.1'),
       port: Number(port || 3306),
       user: String(user || 'root'),
       password: String(password || ''),
-      database: String(database || 'tajirpro_pos'),
+      database: dbCheck.name,
       ssl: Boolean(ssl),
     });
     res.json(result);
@@ -428,13 +525,23 @@ export function registerSecurityAndDataRoutes(
     if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
     const { dbDriver, mysqlConfig } = req.body || {};
     const nextDriver = dbDriver === 'mysql' ? 'mysql' : 'sqlite';
+    let safeDbName = String(mysqlConfig?.database || 'tajirpro_pos').trim();
+    if (nextDriver === 'mysql' || mysqlConfig?.database) {
+      const dbCheck = validateMysqlDatabaseName(safeDbName || 'tajirpro_pos');
+      if (!dbCheck.valid) {
+        res.status(400).json({ error: dbCheck.error });
+        return;
+      }
+      safeDbName = dbCheck.name;
+    }
+    const actor = auth.getActorContext(req);
     const settings = storeDb.updateStoreSettings({
       dbDriver: nextDriver,
       mysqlConfig: mysqlConfig
         ? {
             host: String(mysqlConfig.host || '127.0.0.1'),
             port: Number(mysqlConfig.port || 3306),
-            database: String(mysqlConfig.database || 'tajirpro_pos'),
+            database: safeDbName,
             user: String(mysqlConfig.user || 'root'),
             connected: Boolean(mysqlConfig.connected),
             ssl: Boolean(mysqlConfig.ssl),
@@ -446,12 +553,8 @@ export function registerSecurityAndDataRoutes(
     res.json({
       ok: true,
       settings,
-      serverInfo: storeDb.getServerRuntimeInfo(wsHub.getClientCount()),
+      serverInfo: storeDb.getServerRuntimeInfo(wsHub.getClientCount(), actor?.role === 'owner'),
     });
-  });
-
-  app.get('/api/database/mysql-schema', (_req, res) => {
-    res.type('text/plain; charset=utf-8').send(MYSQL_PRODUCTION_SCHEMA_SQL);
   });
 
   app.get('/api/database/export-backup', (req, res) => {
@@ -480,8 +583,9 @@ export function registerSecurityAndDataRoutes(
     try {
       if (!auth.checkActorPerm(req, res, 'manage_data_xlsx')) return;
       const actor = auth.getActorContext(req);
-      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
-      const summary = storeDb.importProductsBatch(rows, actor?.name || 'استيراد XLSX');
+      const rows = sanitizeImportRows(req.body?.rows);
+      const options = req.body?.options && typeof req.body.options === 'object' ? req.body.options : undefined;
+      const summary = storeDb.importProductsBatch(rows, actor?.name || 'استيراد XLSX', options);
       storeDb.logAudit({
         actorUserId: actor?.id || 'usr-owner',
         actorName: actor?.name || 'صاحب المحل',
@@ -500,7 +604,7 @@ export function registerSecurityAndDataRoutes(
     try {
       if (!auth.checkActorPerm(req, res, 'manage_data_xlsx')) return;
       const actor = auth.getActorContext(req);
-      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      const rows = sanitizeImportRows(req.body?.rows);
       const summary = storeDb.importCustomersBatch(rows);
       storeDb.logAudit({
         actorUserId: actor?.id || 'usr-owner',
@@ -520,7 +624,7 @@ export function registerSecurityAndDataRoutes(
     try {
       if (!auth.checkActorPerm(req, res, 'manage_data_xlsx')) return;
       const actor = auth.getActorContext(req);
-      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      const rows = sanitizeImportRows(req.body?.rows);
       const summary = storeDb.importSuppliersBatch(rows);
       storeDb.logAudit({
         actorUserId: actor?.id || 'usr-owner',
@@ -540,7 +644,7 @@ export function registerSecurityAndDataRoutes(
     try {
       if (!auth.checkActorPerm(req, res, 'manage_data_xlsx')) return;
       const actor = auth.getActorContext(req);
-      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      const rows = sanitizeImportRows(req.body?.rows);
       const summary = storeDb.importExpensesBatch(rows, actor?.name || 'استيراد XLSX');
       storeDb.logAudit({
         actorUserId: actor?.id || 'usr-owner',
@@ -556,8 +660,53 @@ export function registerSecurityAndDataRoutes(
     }
   });
 
+  app.post('/api/database/reset-empty', (req, res) => {
+    try {
+      if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
+      const actor = auth.getActorContext(req);
+      if (actor?.role !== 'owner') {
+        res.status(403).json({ error: 'فقط مالك المحل يمكنه مسح البيانات أو تهيئة نسخة جديدة.' });
+        return;
+      }
+      const rawConfirm = String(req.body?.confirmPhrase || '').trim().toUpperCase();
+      const validConfirm = ['RESET', 'EMPTY', 'مسح', 'تأكيد'].includes(rawConfirm);
+      if (!req.header('x-admin-pin') && !validConfirm) {
+        res.status(400).json({
+          error: 'يرجى كتابة كلمة التأكيد (مسح أو RESET) لإتمام إعادة تهيئة قاعدة البيانات.',
+        });
+        return;
+      }
+      const result = storeDb.resetToEmptyDatabase(req.body || {}, actor);
+      auth.setSessionCookie(req, res, result.token);
+      wsHub.broadcast({
+        type: 'state:refresh',
+        reason:
+          result.mode === 'new_instance_setup'
+            ? 'تم إنشاء نسخة نظام جديدة فارغة واعتماد الإعداد الأولي'
+            : 'تم مسح البيانات وإعادة قاعدة البيانات إلى نسخة فارغة',
+      });
+      res.json({
+        ok: true,
+        mode: result.mode,
+        archiveFileName: result.archiveFileName,
+        token: result.token,
+        user: result.user,
+        snapshot: storeDb.getBootstrapSnapshot(wsHub.getClientCount(), result.user),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'تعذر مسح البيانات وإعادة تهيئة القاعدة',
+      });
+    }
+  });
+
   app.post('/api/database/reset-demo', (req, res) => {
     if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
+    const actor = auth.getActorContext(req);
+    if (actor?.role !== 'owner') {
+      res.status(403).json({ error: 'فقط مالك المحل يمكنه استعادة البيانات التجريبية.' });
+      return;
+    }
     storeDb.resetDemoData();
     wsHub.broadcast({ type: 'state:refresh', reason: 'تمت استعادة البيانات الافتراضية المؤقتة للتجربة' });
     res.json({

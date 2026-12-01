@@ -132,6 +132,7 @@ model StoreSettings {
   allowNegativeStock  Boolean  @default(false)
   autoPrintAfterSale  Boolean  @default(true)
   requireLoginOnStart Boolean  @default(false)
+  setupCompleted      Boolean  @default(true)
   loyaltyEnabled      Boolean  @default(true)
   earnRateEgpPerPoint Decimal  @default(50) @db.Decimal(10, 2)
   pointValueEgp       Decimal  @default(1) @db.Decimal(10, 2)
@@ -139,6 +140,11 @@ model StoreSettings {
   instapayIpa         String   @default("tajirpro@instapay") @db.VarChar(120)
   vodafoneCashNumber  String   @default("01012345678") @db.VarChar(32)
   cardFeePercent      Decimal  @default(1.5) @db.Decimal(5, 2)
+  customActivityName  String   @default("") @db.VarChar(120)
+  customActivitySubtitle String @default("") @db.VarChar(255)
+  customCategoriesJson Json?
+  customUnitsJson     Json?
+  customAttributeLabel String  @default("") @db.VarChar(80)
   printTemplateJson   Json?
   updatedAt           DateTime @updatedAt
 }
@@ -278,6 +284,7 @@ model Customer {
   id                     String               @id @default(cuid())
   name                   String               @db.VarChar(150)
   phone                  String               @db.VarChar(32)
+  openingBalance         Decimal              @default(0) @db.Decimal(12, 2)
   balanceDue             Decimal              @default(0) @db.Decimal(12, 2)
   totalPurchases         Decimal              @default(0) @db.Decimal(14, 2)
   creditLimit            Decimal              @default(0) @db.Decimal(12, 2)
@@ -298,6 +305,7 @@ model Supplier {
   phone          String          @db.VarChar(32)
   company        String          @default("") @db.VarChar(150)
   category       String          @default("عام") @db.VarChar(120)
+  openingBalance Decimal         @default(0) @db.Decimal(12, 2)
   balanceOwed    Decimal         @default(0) @db.Decimal(12, 2)
   notes          String          @default("") @db.VarChar(255)
   lastSupplyAt   DateTime?

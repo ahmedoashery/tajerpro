@@ -31,6 +31,7 @@ export interface WorkspaceTab {
 interface TabStripProps {
   tabs: WorkspaceTab[];
   activeTabId: string;
+  dirtyTabs?: Record<string, boolean>;
   currentUser: StaffUser;
   rolePermissions: RolePermissionsMap;
   onActivateTab: (tabId: string) => void;
@@ -59,6 +60,7 @@ const VIEW_ICONS: Record<NavTabId, typeof LayoutDashboard> = {
 export function TabStrip({
   tabs,
   activeTabId,
+  dirtyTabs = {},
   currentUser,
   rolePermissions,
   onActivateTab,
@@ -114,11 +116,12 @@ export function TabStrip({
   ];
 
   return (
-    <div className="no-print hidden sm:flex items-end gap-1 border-b border-slate-200 bg-slate-100/90 px-3 pt-1.5 dark:border-slate-800 dark:bg-slate-950">
+    <div className="no-print hidden sm:flex items-end gap-1 border-b border-slate-200 bg-slate-100/90 px-3 pt-1.5 dark:border-slate-800 dark:bg-[#090e1a]">
       <div className="flex flex-1 items-end gap-1 overflow-x-auto no-scrollbar">
         {tabs.map((tab) => {
           const Icon = VIEW_ICONS[tab.viewId];
           const active = tab.id === activeTabId;
+          const isDirty = Boolean(dirtyTabs[tab.id]);
           const canClose = tabs.length > 1 && !tab.pinned;
 
           return (
@@ -131,13 +134,24 @@ export function TabStrip({
               }}
               className={`group flex h-9 max-w-[220px] shrink-0 cursor-pointer items-center gap-2 rounded-t-lg border border-b-0 px-3 text-xs transition-colors select-none ${
                 active
-                  ? 'border-slate-200 bg-slate-50 font-bold text-emerald-700 dark:border-slate-800 dark:bg-slate-900 dark:text-emerald-400'
-                  : 'border-transparent bg-slate-200/60 font-medium text-slate-600 hover:bg-slate-200 dark:bg-slate-900/40 dark:text-slate-400 dark:hover:bg-slate-800/70'
+                  ? 'border-slate-200 bg-slate-50 font-bold text-emerald-700 dark:border-slate-800 dark:bg-[#0b1120] dark:text-emerald-400'
+                  : 'border-transparent bg-slate-200/60 font-medium text-slate-600 hover:bg-slate-200 dark:bg-slate-900/50 dark:text-slate-400 dark:hover:bg-slate-800/80 dark:hover:text-slate-200'
               }`}
-              title="انقر بالزر الأيمن لخيارات التبويب (تثبيت / تكرار / إغلاق)"
+              title={
+                isDirty
+                  ? 'توجد تعديلات غير محفوظة — انقر بالزر الأيمن لخيارات التبويب'
+                  : 'انقر بالزر الأيمن لخيارات التبويب (تثبيت / تكرار / إغلاق)'
+              }
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">{tab.title}</span>
+              {isDirty && (
+                <span
+                  className="h-2 w-2 rounded-full bg-amber-500 shrink-0"
+                  title="تعديلات غير محفوظة"
+                  aria-label="تعديلات غير محفوظة"
+                />
+              )}
 
               {tab.pinned && (
                 <button

@@ -13,10 +13,11 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PartnerStatementEntry } from '../context/PrintContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
+import { useSectionPrefs, type SectionDefinition } from '../hooks/useSectionPrefs';
 import { PRICE_TIER_LABELS } from '../shared/pricingUtils';
 import type {
   Customer,
@@ -50,6 +51,8 @@ import {
   InfiniteTableFooter,
   useExcelTableFilter,
 } from './ui/ExcelColumnFilter';
+import { RowContextMenu, type ContextMenuItem, type RowContextMenuState } from './ui/RowContextMenu';
+import { ViewCustomizerBar } from './ui/ViewCustomizerBar';
 
 interface PartnersPaymentsViewProps {
   customers: Customer[];
@@ -70,6 +73,7 @@ interface RawStatementResponse {
   partnerType: 'customer' | 'supplier';
   customer?: Customer;
   supplier?: Supplier;
+  openingBalance?: number;
   entries: Array<{
     id: string;
     date: string;
@@ -113,15 +117,28 @@ export function PartnersPaymentsView({
     }
   }, [requestedSubTab]);
 
+  const PARTNERS_SECTIONS: SectionDefinition[] = useMemo(
+    () => [
+      { id: 'kpis', label: 'ملخص الأرصدة والمديونيات' },
+      { id: 'quick_add', label: 'نموذج تكويد عميل / مورد جديد' },
+    ],
+    []
+  );
+  const { isVisible, toggleSection, showAll, resetSections } =
+    useSectionPrefs('partners_payments', PARTNERS_SECTIONS);
+
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [custSearch, setCustSearch] = useState('');
   const debouncedCustSearch = useDebouncedValue(custSearch, 200);
   const [supSearch, setSupSearch] = useState('');
   const debouncedSupSearch = useDebouncedValue(supSearch, 200);
+  const custTableRef = useRef<HTMLDivElement>(null);
+  const supTableRef = useRef<HTMLDivElement>(null);
 
   const [newCustomer, setNewCustomer] = useState({
     name: '',
     phone: '',
+    openingBalance: 0,
     creditLimit: 0,
     defaultPriceTier: 'retail' as PriceTier,
     defaultDiscountPercent: 0,
@@ -131,6 +148,7 @@ export function PartnersPaymentsView({
     name: '',
     phone: '',
     category: '',
+    openingBalance: 0,
     notes: '',
   });
 
@@ -140,6 +158,9 @@ export function PartnersPaymentsView({
   const [confirmDeleteSupId, setConfirmDeleteSupId] = useState<string | null>(null);
   const [collectTarget, setCollectTarget] = useState<Customer | null>(null);
   const [paySupTarget, setPaySupTarget] = useState<Supplier | null>(null);
+
+  const [custContextMenu, setCustContextMenu] = useState<RowContextMenuState<Customer> | null>(null);
+  const [supContextMenu, setSupContextMenu] = useState<RowContextMenuState<Supplier> | null>(null);
 
   const [statementLoading, setStatementLoading] = useState(false);
   const [statementData, setStatementData] = useState<PartnerStatementViewData | null>(null);
@@ -175,6 +196,12 @@ export function PartnersPaymentsView({
     () => [
       { key: 'name', label: 'العميل', getValue: (c) => c.name },
       {
+        key: 'openingBalance',
+        label: 'الرصيد الافتتاحي',
+        getValue: (c) => formatEGP(c.openingBalance ?? 0),
+        getSortValue: (c) => c.openingBalance ?? 0,
+      },
+      {
         key: 'totalPurchases',
         label: 'إجمالي المشتريات',
         getValue: (c) => formatEGP(c.totalPurchases),
@@ -191,8 +218,9 @@ export function PartnersPaymentsView({
   );
   const custExcel = useExcelTableFilter(baseCustomers, custColumns);
   const custScroll = useInfiniteScroll(custExcel.filteredRows, {
-    batchSize: 12,
-    resetKey: `cust-${debouncedCustSearch}-${custExcel.activeFilterKeys.join(',')}-${custExcel.sortState.columnKey}`,
+    batchSize: 15,
+    rootRef: viewMode === 'table' ? custTableRef : undefined,
+    resetKey: `cust-${viewMode}-${debouncedCustSearch}-${custExcel.activeFilterKeys.join(',')}-${custExcel.sortState.columnKey}`,
   });
 
   // Suppliers Excel filter + infinite scroll
@@ -213,6 +241,12 @@ export function PartnersPaymentsView({
       { key: 'name', label: 'المورد', getValue: (s) => s.name },
       { key: 'category', label: 'التخصص', getValue: (s) => s.category },
       {
+        key: 'openingBalance',
+        label: 'الرصيد الافتتاحي',
+        getValue: (s) => formatEGP(s.openingBalance ?? 0),
+        getSortValue: (s) => s.openingBalance ?? 0,
+      },
+      {
         key: 'balanceDue',
         label: 'مستحقات له',
         getValue: (s) => (s.balanceDue > 0 ? formatEGP(s.balanceDue) : 'مسدد'),
@@ -223,8 +257,9 @@ export function PartnersPaymentsView({
   );
   const supExcel = useExcelTableFilter(baseSuppliers, supColumns);
   const supScroll = useInfiniteScroll(supExcel.filteredRows, {
-    batchSize: 12,
-    resetKey: `sup-${debouncedSupSearch}-${supExcel.activeFilterKeys.join(',')}-${supExcel.sortState.columnKey}`,
+    batchSize: 15,
+    rootRef: viewMode === 'table' ? supTableRef : undefined,
+    resetKey: `sup-${viewMode}-${debouncedSupSearch}-${supExcel.activeFilterKeys.join(',')}-${supExcel.sortState.columnKey}`,
   });
 
   const pickDefaultTreasuryForMethod = (m: PaymentMethod) => {
@@ -274,6 +309,7 @@ export function PartnersPaymentsView({
         partnerType,
         partnerName: partnerObj?.name || '',
         partnerPhone: partnerObj?.phone || '',
+        openingBalance: raw.openingBalance ?? partnerObj?.openingBalance ?? 0,
         currentBalance: raw.closingBalance,
         creditLimit: raw.customer?.creditLimit,
         loyaltyPoints: raw.customer?.loyaltyPoints ?? 0,
@@ -300,6 +336,7 @@ export function PartnersPaymentsView({
       setNewCustomer({
         name: '',
         phone: '',
+        openingBalance: 0,
         creditLimit: 0,
         defaultPriceTier: 'retail',
         defaultDiscountPercent: 0,
@@ -316,6 +353,7 @@ export function PartnersPaymentsView({
   const handleSaveCustomerEdit = async (form: {
     name: string;
     phone: string;
+    openingBalance: number;
     creditLimit: number;
     defaultPriceTier: PriceTier;
     defaultDiscountPercent: number;
@@ -330,7 +368,7 @@ export function PartnersPaymentsView({
         body: JSON.stringify(form),
       });
       setEditCustomer(null);
-      onMutated('تم تحديث بيانات العميل بنجاح');
+      onMutated('تم تحديث بيانات العميل والرصيد الافتتاحي بنجاح');
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'تعذر تحديث بيانات العميل');
     } finally {
@@ -391,7 +429,7 @@ export function PartnersPaymentsView({
     setErrMsg(null);
     try {
       await apiFetch('/api/suppliers', { method: 'POST', body: JSON.stringify(newSupplier) });
-      setNewSupplier({ name: '', phone: '', category: '', notes: '' });
+      setNewSupplier({ name: '', phone: '', category: '', openingBalance: 0, notes: '' });
       onMutated('تمت إضافة المورد بنجاح');
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'فشل إضافة المورد');
@@ -404,6 +442,7 @@ export function PartnersPaymentsView({
     name: string;
     phone: string;
     category: string;
+    openingBalance: number;
     notes: string;
   }) => {
     if (!editSupplier) return;
@@ -415,7 +454,7 @@ export function PartnersPaymentsView({
         body: JSON.stringify(form),
       });
       setEditSupplier(null);
-      onMutated('تم تحديث بيانات المورد بنجاح');
+      onMutated('تم تحديث بيانات المورد والرصيد الافتتاحي بنجاح');
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'تعذر تحديث بيانات المورد');
     } finally {
@@ -496,6 +535,7 @@ export function PartnersPaymentsView({
         headers: [
           'الاسم',
           'الموبايل',
+          'الرصيد الافتتاحي',
           'شريحة السعر',
           'الخصم التلقائي %',
           'الحد الائتماني',
@@ -509,6 +549,7 @@ export function PartnersPaymentsView({
         rows: rows.map((c) => [
           c.name,
           c.phone,
+          c.openingBalance ?? 0,
           PRICE_TIER_LABELS[c.defaultPriceTier || 'retail'],
           c.defaultDiscountPercent || 0,
           c.creditLimit || 0,
@@ -522,6 +563,7 @@ export function PartnersPaymentsView({
         totalsRow: [
           `الإجمالي (${rows.length})`,
           '—',
+          rows.reduce((s, c) => s + (c.openingBalance ?? 0), 0),
           '—',
           '—',
           rows.reduce((s, c) => s + (c.creditLimit || 0), 0),
@@ -543,12 +585,13 @@ export function PartnersPaymentsView({
         name: 'الموردين',
         title: `${settings.storeName} — سجل حسابات ومستحقات الموردين`,
         subtitle: `إجمالي الموردين: ${rows.length} مورد`,
-        headers: ['اسم المورد', 'الهاتف', 'التخصص', 'الرصيد المستحق له', 'ملاحظات'],
-        rows: rows.map((s) => [s.name, s.phone, s.category, s.balanceDue, s.notes || '']),
+        headers: ['اسم المورد', 'الهاتف', 'التخصص', 'الرصيد الافتتاحي', 'الرصيد المستحق له', 'ملاحظات'],
+        rows: rows.map((s) => [s.name, s.phone, s.category, s.openingBalance ?? 0, s.balanceDue, s.notes || '']),
         totalsRow: [
           `الإجمالي (${rows.length})`,
           '—',
           '—',
+          rows.reduce((sum, s) => sum + (s.openingBalance ?? 0), 0),
           rows.reduce((sum, s) => sum + s.balanceDue, 0),
           '',
         ],
@@ -567,6 +610,7 @@ export function PartnersPaymentsView({
   return (
     <div className="space-y-5">
       {/* KPI Summary Strip */}
+      {isVisible('kpis') && (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="text-xs text-slate-500 dark:text-slate-400">مستحقات لنا عند العملاء (الآجل)</div>
@@ -591,47 +635,58 @@ export function PartnersPaymentsView({
           </div>
         </div>
       </div>
+      )}
 
-      {/* Segmented Navigation */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-        <button
-          type="button"
-          onClick={() => setTab('customers')}
-          className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
-            tab === 'customers'
-              ? 'bg-emerald-600 text-white'
-              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-          }`}
-        >
-          <UserCheck className="h-4 w-4" />
-          <span>العملاء وحسابات الآجل (الشكك)</span>
-        </button>
+      {/* Segmented Navigation + Customizer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setTab('customers')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              tab === 'customers'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <UserCheck className="h-4 w-4" />
+            <span>العملاء وحسابات الآجل (الشكك)</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setTab('suppliers')}
-          className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
-            tab === 'suppliers'
-              ? 'bg-emerald-600 text-white'
-              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Wallet className="h-4 w-4" />
-          <span>الموردين وفواتير التوريد</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setTab('suppliers')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              tab === 'suppliers'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Wallet className="h-4 w-4" />
+            <span>الموردين وفواتير التوريد</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setTab('epayments')}
-          className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
-            tab === 'epayments'
-              ? 'bg-emerald-600 text-white'
-              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-          }`}
-        >
-          <CreditCard className="h-4 w-4" />
-          <span>بوابات الدفع الإلكتروني والتحصيلات</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setTab('epayments')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+              tab === 'epayments'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <CreditCard className="h-4 w-4" />
+            <span>بوابات الدفع الإلكتروني والتحصيلات</span>
+          </button>
+        </div>
+
+        <ViewCustomizerBar
+          sections={PARTNERS_SECTIONS}
+          isVisible={isVisible}
+          onToggle={toggleSection}
+          onShowAll={showAll}
+          onReset={resetSections}
+        />
       </div>
 
       {errMsg && (
@@ -643,39 +698,40 @@ export function PartnersPaymentsView({
       {/* Customers Tab */}
       {tab === 'customers' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {isVisible('quick_add') && (
           <form
             onSubmit={handleAddCustomer}
             className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 space-y-3 h-fit"
           >
-            <h3 className="font-display text-sm font-bold">تسجيل عميل جديد</h3>
+            <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">تسجيل عميل جديد</h3>
             <div>
-              <label className="block text-xs font-medium mb-1">اسم العميل أو المطعم/المحل</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">اسم العميل أو المطعم/المحل</label>
               <input
                 required
                 value={newCustomer.name}
                 onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">رقم الموبايل</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">رقم الموبايل</label>
               <input
                 required
                 value={newCustomer.phone}
                 onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })}
                 placeholder="010..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-xs font-medium mb-1">شريحة السعر الافتراضية</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">شريحة السعر الافتراضية</label>
                 <select
                   value={newCustomer.defaultPriceTier}
                   onChange={(e) =>
                     setNewCustomer({ ...newCustomer, defaultPriceTier: e.target.value as PriceTier })
                   }
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
                 >
                   {(Object.keys(PRICE_TIER_LABELS) as PriceTier[]).map((t) => (
                     <option key={t} value={t}>
@@ -685,7 +741,7 @@ export function PartnersPaymentsView({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">خصم دائم (%)</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">خصم دائم (%)</label>
                 <input
                   type="number"
                   min={0}
@@ -698,26 +754,40 @@ export function PartnersPaymentsView({
                       defaultDiscountPercent: Math.max(0, Math.min(80, Number(e.target.value) || 0)),
                     })
                   }
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">الرصيد الافتتاحي (ج.م)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={newCustomer.openingBalance}
+                  onChange={(e) =>
+                    setNewCustomer({ ...newCustomer, openingBalance: Number(e.target.value) || 0 })
+                  }
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm font-bold text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">الحد الائتماني (ج.م)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newCustomer.creditLimit}
+                  onChange={(e) => setNewCustomer({ ...newCustomer, creditLimit: Number(e.target.value) || 0 })}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">الحد الائتماني المسموح (ج.م)</label>
-              <input
-                type="number"
-                min={0}
-                value={newCustomer.creditLimit}
-                onChange={(e) => setNewCustomer({ ...newCustomer, creditLimit: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">ملاحظات (اختياري)</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">ملاحظات (اختياري)</label>
               <input
                 value={newCustomer.notes}
                 onChange={(e) => setNewCustomer({ ...newCustomer, notes: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
             <button
@@ -729,8 +799,9 @@ export function PartnersPaymentsView({
               <span>حفظ العميل</span>
             </button>
           </form>
+          )}
 
-          <div className="lg:col-span-8 space-y-3">
+          <div className={`${isVisible('quick_add') ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-3`}>
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
               <div className="relative flex-1 min-w-[200px] max-w-sm">
                 <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -899,9 +970,9 @@ export function PartnersPaymentsView({
 
             {viewMode === 'table' && (
               <div className="hidden md:block overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-                <div className="overflow-x-auto">
+                <div ref={custTableRef} className="max-h-[460px] overflow-auto">
                   <table className="w-full text-right text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+                    <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                       <tr>
                         <th className="px-4 py-3">
                           <ExcelColumnHeader
@@ -918,7 +989,22 @@ export function PartnersPaymentsView({
                             onSort={(d) => custExcel.setColumnSort('name', d)}
                           />
                         </th>
-                        <th className="px-4 py-3">
+                        <th className="px-3 py-3">
+                          <ExcelColumnHeader
+                            columnKey="openingBalance"
+                            label="الرصيد الافتتاحي"
+                            options={custExcel.getColumnOptions('openingBalance')}
+                            activeFilterValues={custExcel.columnFilters['openingBalance']}
+                            sortDirection={
+                              custExcel.sortState.columnKey === 'openingBalance'
+                                ? custExcel.sortState.direction
+                                : null
+                            }
+                            onApplyFilter={(v) => custExcel.applyColumnFilter('openingBalance', v)}
+                            onSort={(d) => custExcel.setColumnSort('openingBalance', d)}
+                          />
+                        </th>
+                        <th className="px-3 py-3">
                           <ExcelColumnHeader
                             columnKey="totalPurchases"
                             label="إجمالي المشتريات"
@@ -933,7 +1019,7 @@ export function PartnersPaymentsView({
                             onSort={(d) => custExcel.setColumnSort('totalPurchases', d)}
                           />
                         </th>
-                        <th className="px-4 py-3">
+                        <th className="px-3 py-3">
                           <ExcelColumnHeader
                             columnKey="balanceDue"
                             label="الرصيد المتبقي (آجل)"
@@ -948,18 +1034,25 @@ export function PartnersPaymentsView({
                             onSort={(d) => custExcel.setColumnSort('balanceDue', d)}
                           />
                         </th>
-                        <th className="px-4 py-3">إجراءات وحركات</th>
+                        <th className="px-3 py-3">إجراءات وحركات</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {custScroll.visibleItems.map((c) => {
                         const tierSummary = formatCustomerTierInline(c);
                         return (
-                          <tr key={c.id}>
+                          <tr
+                            key={c.id}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              setCustContextMenu({ x: e.clientX, y: e.clientY, data: c });
+                            }}
+                            className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-context-menu transition-colors"
+                          >
                             <td className="px-4 py-3">
                               <div className="font-semibold text-slate-900 dark:text-white">{c.name}</div>
-                              <div className="font-mono-num text-xs text-slate-500">
-                                {c.phone}
+                              <div className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
+                                {c.phone || 'بدون هاتف'}
                                 {tierSummary ? ` · ${tierSummary}` : ''}
                                 {c.creditLimit && c.creditLimit > 0 ? ` · حد ${formatEGP(c.creditLimit)}` : ''}
                                 {(c.loyaltyPoints || 0) > 0
@@ -970,17 +1063,26 @@ export function PartnersPaymentsView({
                                   : ''}
                               </div>
                             </td>
-                            <td className="px-4 py-3 font-mono-num">{formatEGP(c.totalPurchases)}</td>
-                            <td className="px-4 py-3 font-mono-num font-bold">
+                            <td className="px-3 py-3 font-mono-num text-xs text-slate-600 dark:text-slate-300">
+                              {formatEGP(c.openingBalance ?? 0)}
+                            </td>
+                            <td className="px-3 py-3 font-mono-num text-slate-800 dark:text-slate-200">
+                              {formatEGP(c.totalPurchases)}
+                            </td>
+                            <td className="px-3 py-3 font-mono-num font-bold">
                               <span
                                 className={
-                                  c.balanceDue > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600'
+                                  c.balanceDue > 0
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : c.balanceDue < 0
+                                      ? 'text-sky-600 dark:text-sky-400'
+                                      : 'text-emerald-600 dark:text-emerald-400'
                                 }
                               >
                                 {formatEGP(c.balanceDue)}
                               </span>
                             </td>
-                            <td className="px-4 py-3">
+                            <td className="px-3 py-3">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {c.balanceDue > 0 && (
                                   <button
@@ -1035,7 +1137,7 @@ export function PartnersPaymentsView({
                                     <button
                                       type="button"
                                       onClick={() => setConfirmDeleteCustId(null)}
-                                      className="rounded border border-slate-200 px-1.5 py-1 text-[11px]"
+                                      className="rounded border border-slate-200 px-1.5 py-1 text-[11px] text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                                     >
                                       لا
                                     </button>
@@ -1074,44 +1176,59 @@ export function PartnersPaymentsView({
       {/* Suppliers Tab */}
       {tab === 'suppliers' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {isVisible('quick_add') && (
           <form
             onSubmit={handleAddSupplier}
             className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 space-y-3 h-fit"
           >
-            <h3 className="font-display text-sm font-bold">إضافة مورد أو شركة توزيع</h3>
+            <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">إضافة مورد أو شركة توزيع</h3>
             <div>
-              <label className="block text-xs font-medium mb-1">اسم المورد</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">اسم المورد</label>
               <input
                 required
                 value={newSupplier.name}
                 onChange={(e) => setNewSupplier({ ...newSupplier, name: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">رقم التواصل</label>
-              <input
-                required
-                value={newSupplier.phone}
-                onChange={(e) => setNewSupplier({ ...newSupplier, phone: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
-              />
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">رقم التواصل</label>
+                <input
+                  required
+                  value={newSupplier.phone}
+                  onChange={(e) => setNewSupplier({ ...newSupplier, phone: e.target.value })}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">الرصيد الافتتاحي (ج.م)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={newSupplier.openingBalance}
+                  onChange={(e) =>
+                    setNewSupplier({ ...newSupplier, openingBalance: Number(e.target.value) || 0 })
+                  }
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm font-bold text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">مجال التوريد</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">مجال التوريد</label>
               <input
                 required
                 value={newSupplier.category}
                 onChange={(e) => setNewSupplier({ ...newSupplier, category: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">ملاحظات (اختياري)</label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">ملاحظات (اختياري)</label>
               <input
                 value={newSupplier.notes}
                 onChange={(e) => setNewSupplier({ ...newSupplier, notes: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
             <button
@@ -1122,8 +1239,9 @@ export function PartnersPaymentsView({
               حفظ المورد
             </button>
           </form>
+          )}
 
-          <div className="lg:col-span-8 space-y-3">
+          <div className={`${isVisible('quick_add') ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-3`}>
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
               <div className="relative flex-1 min-w-[200px] max-w-sm">
                 <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -1258,9 +1376,9 @@ export function PartnersPaymentsView({
 
             {viewMode === 'table' && (
               <div className="hidden md:block overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-                <div className="overflow-x-auto">
+                <div ref={supTableRef} className="max-h-[460px] overflow-auto">
                   <table className="w-full text-right text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+                    <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                       <tr>
                         <th className="px-4 py-3">
                           <ExcelColumnHeader
@@ -1277,7 +1395,7 @@ export function PartnersPaymentsView({
                             onSort={(d) => supExcel.setColumnSort('name', d)}
                           />
                         </th>
-                        <th className="px-4 py-3">
+                        <th className="px-3 py-3">
                           <ExcelColumnHeader
                             columnKey="category"
                             label="التخصص"
@@ -1292,7 +1410,22 @@ export function PartnersPaymentsView({
                             onSort={(d) => supExcel.setColumnSort('category', d)}
                           />
                         </th>
-                        <th className="px-4 py-3">
+                        <th className="px-3 py-3">
+                          <ExcelColumnHeader
+                            columnKey="openingBalance"
+                            label="الرصيد الافتتاحي"
+                            options={supExcel.getColumnOptions('openingBalance')}
+                            activeFilterValues={supExcel.columnFilters['openingBalance']}
+                            sortDirection={
+                              supExcel.sortState.columnKey === 'openingBalance'
+                                ? supExcel.sortState.direction
+                                : null
+                            }
+                            onApplyFilter={(v) => supExcel.applyColumnFilter('openingBalance', v)}
+                            onSort={(d) => supExcel.setColumnSort('openingBalance', d)}
+                          />
+                        </th>
+                        <th className="px-3 py-3">
                           <ExcelColumnHeader
                             columnKey="balanceDue"
                             label="مستحقات له"
@@ -1307,21 +1440,33 @@ export function PartnersPaymentsView({
                             onSort={(d) => supExcel.setColumnSort('balanceDue', d)}
                           />
                         </th>
-                        <th className="px-4 py-3">إجراءات وحركات</th>
+                        <th className="px-3 py-3">إجراءات وحركات</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {supScroll.visibleItems.map((s) => (
-                        <tr key={s.id}>
+                        <tr
+                          key={s.id}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setSupContextMenu({ x: e.clientX, y: e.clientY, data: s });
+                          }}
+                          className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-context-menu transition-colors"
+                        >
                           <td className="px-4 py-3">
                             <div className="font-semibold text-slate-900 dark:text-white">{s.name}</div>
-                            <div className="font-mono-num text-xs text-slate-500">{s.phone}</div>
+                            <div className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
+                              {s.phone || 'بدون هاتف'}
+                            </div>
                           </td>
-                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{s.category}</td>
-                          <td className="px-4 py-3 font-mono-num font-bold text-rose-600 dark:text-rose-400">
+                          <td className="px-3 py-3 text-slate-600 dark:text-slate-300">{s.category || 'عام'}</td>
+                          <td className="px-3 py-3 font-mono-num text-xs text-slate-600 dark:text-slate-300">
+                            {formatEGP(s.openingBalance ?? 0)}
+                          </td>
+                          <td className="px-3 py-3 font-mono-num font-bold text-rose-600 dark:text-rose-400">
                             {formatEGP(s.balanceDue)}
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-3 py-3">
                             <div className="flex flex-wrap items-center gap-1.5">
                               {s.balanceDue > 0 && (
                                 <button
@@ -1361,7 +1506,7 @@ export function PartnersPaymentsView({
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteSupId(null)}
-                                    className="rounded border border-slate-200 px-1.5 py-1 text-[11px]"
+                                    className="rounded border border-slate-200 px-1.5 py-1 text-[11px] text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                                   >
                                     لا
                                   </button>
@@ -1468,6 +1613,114 @@ export function PartnersPaymentsView({
               if (target) setPaySupTarget(target);
             }
           }}
+        />
+      )}
+
+      {custContextMenu && (
+        <RowContextMenu
+          x={custContextMenu.x}
+          y={custContextMenu.y}
+          title={custContextMenu.data.name}
+          subtitle={`الرصيد المستحق: ${formatEGP(custContextMenu.data.balanceDue)}`}
+          onClose={() => setCustContextMenu(null)}
+          items={(() => {
+            const c = custContextMenu.data;
+            const list: ContextMenuItem[] = [
+              {
+                id: 'statement',
+                label: 'كشف حساب تفصيلي (Master+Details)',
+                icon: <FileText className="h-3.5 w-3.5" />,
+                onClick: () => void handleOpenStatement('customer', c.id),
+              },
+              ...(c.balanceDue > 0
+                ? [
+                    {
+                      id: 'collect',
+                      label: 'تحصيل دفعة نقدية / إلكترونية',
+                      icon: <Wallet className="h-3.5 w-3.5" />,
+                      onClick: () => setCollectTarget(c),
+                    },
+                  ]
+                : []),
+              ...(c.balanceDue > 0 && c.phone
+                ? [
+                    {
+                      id: 'whatsapp',
+                      label: 'تذكير واتساب بالرصيد',
+                      icon: <MessageCircle className="h-3.5 w-3.5" />,
+                      onClick: () => {
+                        window.open(
+                          buildWhatsAppUrl(c.phone, formatCustomerReminderText(c, settings.storeName)),
+                          '_blank',
+                          'noopener,noreferrer'
+                        );
+                      },
+                    },
+                  ]
+                : []),
+              {
+                id: 'edit',
+                label: 'تعديل البيانات والرصيد الافتتاحي',
+                icon: <Edit3 className="h-3.5 w-3.5" />,
+                dividerBefore: true,
+                onClick: () => setEditCustomer(c),
+              },
+              {
+                id: 'delete',
+                label: 'حذف العميل',
+                icon: <Trash2 className="h-3.5 w-3.5" />,
+                danger: true,
+                onClick: () => setConfirmDeleteCustId(c.id),
+              },
+            ];
+            return list;
+          })()}
+        />
+      )}
+
+      {supContextMenu && (
+        <RowContextMenu
+          x={supContextMenu.x}
+          y={supContextMenu.y}
+          title={supContextMenu.data.name}
+          subtitle={`مستحقات له: ${formatEGP(supContextMenu.data.balanceDue)}`}
+          onClose={() => setSupContextMenu(null)}
+          items={(() => {
+            const s = supContextMenu.data;
+            const list: ContextMenuItem[] = [
+              {
+                id: 'statement',
+                label: 'كشف حساب تفصيلي (Master+Details)',
+                icon: <FileText className="h-3.5 w-3.5" />,
+                onClick: () => void handleOpenStatement('supplier', s.id),
+              },
+              ...(s.balanceDue > 0
+                ? [
+                    {
+                      id: 'pay',
+                      label: 'سداد دفعة للمورد',
+                      icon: <Wallet className="h-3.5 w-3.5" />,
+                      onClick: () => setPaySupTarget(s),
+                    },
+                  ]
+                : []),
+              {
+                id: 'edit',
+                label: 'تعديل البيانات والرصيد الافتتاحي',
+                icon: <Edit3 className="h-3.5 w-3.5" />,
+                dividerBefore: true,
+                onClick: () => setEditSupplier(s),
+              },
+              {
+                id: 'delete',
+                label: 'حذف المورد',
+                icon: <Trash2 className="h-3.5 w-3.5" />,
+                danger: true,
+                onClick: () => setConfirmDeleteSupId(s.id),
+              },
+            ];
+            return list;
+          })()}
         />
       )}
     </div>

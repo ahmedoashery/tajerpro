@@ -2,8 +2,8 @@
   <div class="space-y-5">
     <!-- Reports Mode -->
     <section v-if="mode === 'reports'" class="space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap gap-1.5">
+      <div class="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900/70 lg:grid-cols-12 lg:items-center">
+        <div class="flex flex-wrap gap-1.5 lg:col-span-8">
           <UButton
             v-for="sub in reportSubTabs"
             :key="sub.id"
@@ -16,16 +16,16 @@
           </UButton>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2 lg:col-span-4 lg:justify-end">
           <USelectMenu
             v-model="reportPeriod"
             :items="periodOptions"
             value-key="value"
             label-key="label"
-            class="w-32"
+            class="w-full sm:w-36"
             @update:model-value="loadReports"
           />
-          <UButton size="xs" icon="i-lucide-refresh-cw" :loading="loadingReports" @click="loadReports">
+          <UButton size="xs" icon="i-lucide-refresh-cw" :loading="loadingReports" class="w-full sm:w-auto justify-center" @click="loadReports">
             تحديث التقرير
           </UButton>
         </div>
@@ -285,12 +285,25 @@
                 <UInput v-model="settingsForm.storeName" required />
               </UFormField>
               <UFormField label="النشاط التجاري">
+                <div
+                  v-if="snapshot?.settings?.setupCompleted"
+                  class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/70"
+                >
+                  <span class="font-bold text-slate-800 dark:text-slate-100">
+                    {{ currentActivityLabel }}
+                  </span>
+                  <UBadge size="xs" color="neutral" variant="soft">مقفل بعد الإنشاء</UBadge>
+                </div>
                 <USelectMenu
+                  v-else
                   v-model="settingsForm.activityId"
                   :items="activityItems"
                   value-key="value"
                   label-key="label"
                 />
+                <p v-if="snapshot?.settings?.setupCompleted" class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  يتم تحديد نوع النشاط عند إنشاء قاعدة البيانات أو تصفيرها فقط لضمان ثبات التصنيفات والحسابات.
+                </p>
               </UFormField>
               <UFormField label="الهاتف">
                 <UInput v-model="settingsForm.phone" />
@@ -383,8 +396,226 @@
               </UButton>
             </div>
           </UCard>
+
+          <UCard>
+            <template #header>
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-sm">تشغيل النظام كبرنامج سطح مكتب (PWA / نافذة مستقلة)</span>
+                <UBadge v-if="isStandaloneApp" color="success" variant="soft" size="xs">يعمل كبرنامج مستقل</UBadge>
+              </div>
+            </template>
+            <div class="text-xs space-y-2.5 text-slate-600 dark:text-slate-300">
+              <p>
+                يمكنك تثبيت النظام بنقرة واحدة كبرنامج سطح مكتب مستقل عبر المتصفح (Chrome / Edge) بدون شريط عناوين، أو تشغيل ملف
+                <code dir="ltr" class="font-mono-num font-bold">BUILD-DESKTOP-EXE.bat</code> /
+                <code dir="ltr" class="font-mono-num font-bold">OPEN-DESKTOP-APP.bat</code> لتشغيل <code dir="ltr" class="font-mono-num font-bold">TajirPro.exe</code> بنسخة خادم واحدة.
+              </p>
+              <div class="flex flex-wrap gap-2">
+                <UButton
+                  v-if="deferredInstallPrompt && !isStandaloneApp"
+                  size="xs"
+                  color="primary"
+                  icon="i-lucide-monitor-down"
+                  @click="triggerPwaInstall"
+                >
+                  تثبيت كبرنامج سطح مكتب الآن
+                </UButton>
+                <UButton
+                  v-else-if="!isStandaloneApp"
+                  size="xs"
+                  color="primary"
+                  variant="soft"
+                  icon="i-lucide-app-window"
+                  @click="desktopGuideOpen = true"
+                >
+                  خطوات التثبيت السريع لسطح المكتب
+                </UButton>
+              </div>
+            </div>
+          </UCard>
+
+          <UCard class="border-rose-200 dark:border-rose-900/60">
+            <template #header>
+              <div class="font-bold text-sm text-rose-700 dark:text-rose-400">
+                مسح البيانات وإعادة قاعدة البيانات لنسخة فارغة أو إنشاء نسخة جديدة
+              </div>
+            </template>
+            <div class="text-xs space-y-2.5 text-slate-600 dark:text-slate-300">
+              <p>
+                ابدأ من الصفر بمسح جميع الفواتير والمبيعات والمشتريات والأصناف والعملاء والموردين، إما كنسخة فارغة تماماً أو عبر معالج إعداد متجر جديد.
+              </p>
+              <div class="flex flex-wrap gap-2">
+                <UButton
+                  size="xs"
+                  color="error"
+                  variant="soft"
+                  icon="i-lucide-trash-2"
+                  @click="openResetModal('empty_only')"
+                >
+                  تفريغ قاعدة البيانات (نسخة فارغة)
+                </UButton>
+                <UButton
+                  size="xs"
+                  color="primary"
+                  icon="i-lucide-sparkles"
+                  @click="openResetModal('new_instance_setup')"
+                >
+                  إنشاء نسخة نظام جديدة (معالج الإعداد)
+                </UButton>
+              </div>
+            </div>
+          </UCard>
         </div>
       </div>
+
+      <!-- Desktop App Quick Guide Modal -->
+      <UModal v-model:open="desktopGuideOpen" title="تشغيل تاجر برو كبرنامج سطح مكتب" class="max-w-lg">
+        <template #body>
+          <div class="space-y-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            <div class="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 dark:border-emerald-900/50 dark:bg-emerald-950/30 space-y-1">
+              <div class="font-bold text-emerald-900 dark:text-emerald-200">الطريقة 1 (الأسرع — تثبيت PWA من المتصفح):</div>
+              <p>في متصفح Chrome أو Edge، اضغط أيقونة التثبيت في شريط العنوان أو اختر القائمة ← التطبيقات (Apps) ← تثبيت كتطبيق، ليظهر البرنامج على سطح المكتب ويعمل في نافذة مستقلة.</p>
+            </div>
+            <div class="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950 space-y-1">
+              <div class="font-bold text-slate-900 dark:text-white">الطريقة 2 (برنامج Windows بامتداد EXE — خادم واحد):</div>
+              <p>شغّل ملف <code dir="ltr" class="font-mono-num font-bold">BUILD-DESKTOP-EXE.bat</code> أو <code dir="ltr" class="font-mono-num font-bold">OPEN-DESKTOP-APP.bat</code> لإنشاء وتشغيل <code dir="ltr" class="font-mono-num font-bold">TajirPro.exe</code> على سطح المكتب بنافذة واحدة وخادم واحد دون تكرار.</p>
+            </div>
+          </div>
+        </template>
+      </UModal>
+
+      <!-- Empty Wipe / New System Instance Setup Modal -->
+      <UModal v-model:open="resetModalOpen" title="تهيئة قاعدة البيانات وإنشاء نسخة نظام جديدة" class="max-w-2xl">
+        <template #body>
+          <form class="space-y-4 text-xs" @submit.prevent="submitResetDatabase">
+            <div class="flex flex-wrap gap-2">
+              <UButton
+                type="button"
+                size="xs"
+                :color="resetForm.mode === 'empty_only' ? 'error' : 'neutral'"
+                :variant="resetForm.mode === 'empty_only' ? 'solid' : 'outline'"
+                @click="resetForm.mode = 'empty_only'"
+              >
+                نسخة فارغة فقط
+              </UButton>
+              <UButton
+                type="button"
+                size="xs"
+                :color="resetForm.mode === 'new_instance_setup' ? 'primary' : 'neutral'"
+                :variant="resetForm.mode === 'new_instance_setup' ? 'solid' : 'outline'"
+                @click="resetForm.mode = 'new_instance_setup'"
+              >
+                معالج إنشاء نسخة متجر جديدة
+              </UButton>
+            </div>
+
+            <UAlert
+              color="warning"
+              variant="soft"
+              title="تحذير: سيتم مسح جميع الفواتير والأصناف والعملاء والموردين والمصروفات والخزائن والموظفين غير المالك نهائياً."
+            />
+
+            <div v-if="resetForm.mode === 'new_instance_setup'" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <UFormField label="اسم المتجر الجديد *">
+                <UInput v-model="resetForm.storeName" placeholder="مثال: أسواق النور التجارية" required />
+              </UFormField>
+              <UFormField label="النشاط التجاري">
+                <div class="space-y-2">
+                  <USelectMenu
+                    v-if="!resetForm.useCustomActivity"
+                    v-model="resetForm.activityId"
+                    :items="activityItems"
+                    value-key="value"
+                    label-key="label"
+                  />
+                  <label class="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                    <input v-model="resetForm.useCustomActivity" type="checkbox" class="accent-emerald-600" />
+                    <span>إضافة نشاط تجاري مخصص غير موجود بالقائمة</span>
+                  </label>
+                </div>
+              </UFormField>
+
+              <div
+                v-if="resetForm.useCustomActivity"
+                class="sm:col-span-2 grid grid-cols-1 gap-2 sm:grid-cols-2 rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 dark:border-emerald-900/60 dark:bg-emerald-950/20"
+              >
+                <UFormField label="اسم النشاط التجاري المخصص *">
+                  <UInput v-model="resetForm.customActivityName" placeholder="مثال: محل أجهزة منزلية / عطور" required />
+                </UFormField>
+                <UFormField label="وصف مختصر للنشاط">
+                  <UInput v-model="resetForm.customActivitySubtitle" placeholder="مثال: مبيعات الأجهزة والضمان" />
+                </UFormField>
+                <UFormField label="التصنيفات الافتراضية (مفصولة بفاصلة)">
+                  <UInput v-model="resetForm.customCategoriesText" placeholder="مثال: أجهزة كبيرة, شاشات, إكسسوارات" />
+                </UFormField>
+                <UFormField label="وحدات القياس (مفصولة بفاصلة)">
+                  <UInput v-model="resetForm.customUnitsText" placeholder="مثال: قطعة, كرتونة, طقم" />
+                </UFormField>
+                <UFormField label="اسم السمة الإضافية للصنف (اختياري)" class="sm:col-span-2">
+                  <UInput v-model="resetForm.customAttributeLabel" placeholder="مثال: الموديل / رقم السيريال" />
+                </UFormField>
+              </div>
+              <UFormField label="رقم الهاتف">
+                <UInput v-model="resetForm.phone" dir="ltr" />
+              </UFormField>
+              <UFormField label="نسبة الضريبة VAT %">
+                <UInput v-model.number="resetForm.vatPercent" type="number" step="0.5" min="0" max="30" class="font-mono-num" />
+              </UFormField>
+              <UFormField label="اسم الخزينة الرئيسية">
+                <UInput v-model="resetForm.mainTreasuryName" />
+              </UFormField>
+              <UFormField label="الرصيد الافتتاحي بالدرج (ج.م)">
+                <UInput v-model.number="resetForm.openingCashBalance" type="number" step="0.01" min="0" class="font-mono-num" />
+              </UFormField>
+              <UFormField label="العنوان" class="sm:col-span-2">
+                <UInput v-model="resetForm.address" />
+              </UFormField>
+              <UFormField label="تذييل الفاتورة" class="sm:col-span-2">
+                <UInput v-model="resetForm.receiptFooter" />
+              </UFormField>
+              <div class="sm:col-span-2 flex flex-wrap gap-4 pt-1">
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input v-model="resetForm.requireLoginOnStart" type="checkbox" class="accent-emerald-600" />
+                  <span>إلزام الدخول برمز PIN عند بدء التشغيل</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input v-model="resetForm.allowNegativeStock" type="checkbox" class="accent-emerald-600" />
+                  <span>السماح بالبيع بالسالب</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input v-model="resetForm.autoPrintAfterSale" type="checkbox" class="accent-emerald-600" />
+                  <span>طباعة تلقائية بعد البيع</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 border-t pt-3 dark:border-slate-800">
+              <UFormField label="اسم المالك">
+                <UInput v-model="resetForm.ownerName" placeholder="صاحب المحل" />
+              </UFormField>
+              <UFormField label="رمز PIN جديد للمالك (اختياري، 4-12 رقم)">
+                <UInput v-model="resetForm.ownerPin" type="password" dir="ltr" placeholder="اتركه فارغاً للإبقاء على الحالي" class="font-mono-num" />
+              </UFormField>
+              <UFormField label="اكتب كلمة التأكيد (مسح أو RESET) *" class="sm:col-span-2">
+                <UInput v-model="resetForm.confirmPhrase" placeholder="مسح" required />
+              </UFormField>
+            </div>
+
+            <UAlert v-if="resetError" color="error" variant="soft" :title="resetError" />
+
+            <div class="flex justify-end gap-2 pt-2">
+              <UButton type="button" variant="outline" color="neutral" @click="resetModalOpen = false">إلغاء</UButton>
+              <UButton
+                type="submit"
+                :color="resetForm.mode === 'empty_only' ? 'error' : 'primary'"
+                :loading="busy"
+              >
+                {{ resetForm.mode === 'empty_only' ? 'تأكيد مسح البيانات (نسخة فارغة)' : 'تصفير النظام وبدء النسخة الجديدة' }}
+              </UButton>
+            </div>
+          </form>
+        </template>
+      </UModal>
     </section>
   </div>
 </template>
@@ -398,7 +629,7 @@ const emit = defineEmits<{
   notify: [msg: string];
 }>();
 
-const { snapshot, apiFetch, refresh } = useTajirStore();
+const { snapshot, currentUser, currentUserId, apiFetch, refresh, setAuthToken, showToast } = useTajirStore();
 
 const busy = ref(false);
 const reportTab = ref<'pnl' | 'abc' | 'whatif' | 'equity' | 'scheduled' | 'shift'>('pnl');
@@ -619,12 +850,24 @@ const activityItems = computed(() =>
   (snapshot.value?.activities || []).map((a: any) => ({ label: a.nameAr, value: a.id }))
 );
 
+const currentActivityLabel = computed(() => {
+  const actId = snapshot.value?.settings?.activityId;
+  return (
+    snapshot.value?.activities?.find((a: any) => a.id === actId)?.nameAr ||
+    snapshot.value?.settings?.customActivityName ||
+    actId ||
+    'غير محدد'
+  );
+});
+
 async function saveSettings() {
   busy.value = true;
   try {
     await apiFetch('/api/settings', { method: 'POST', body: settingsForm });
     await refresh();
-    emit('notify', 'تم حفظ إعدادات المنشأة والنشاط والسياسات');
+    emit('notify', 'تم حفظ إعدادات المنشأة والسياسات');
+  } catch (err: any) {
+    showToast(err?.data?.statusMessage || err?.data?.message || err?.message || 'تعذر حفظ الإعدادات', 'error');
   } finally {
     busy.value = false;
   }
@@ -672,6 +915,134 @@ async function activateProLicense() {
   });
   await refresh();
   emit('notify', 'تم تفعيل الترخيص السنوي الموثق');
+}
+
+// Desktop App (PWA) Install Helpers
+const desktopGuideOpen = ref(false);
+const isStandaloneApp = ref(false);
+const deferredInstallPrompt = ref<any>(null);
+
+onMounted(() => {
+  if (typeof window === 'undefined') return;
+  isStandaloneApp.value =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as any).standalone === true;
+  window.addEventListener('beforeinstallprompt', (e: any) => {
+    e.preventDefault();
+    deferredInstallPrompt.value = e;
+  });
+  window.addEventListener('appinstalled', () => {
+    isStandaloneApp.value = true;
+    deferredInstallPrompt.value = null;
+  });
+});
+
+async function triggerPwaInstall() {
+  if (!deferredInstallPrompt.value) {
+    desktopGuideOpen.value = true;
+    return;
+  }
+  await deferredInstallPrompt.value.prompt();
+  const choice = await deferredInstallPrompt.value.userChoice;
+  if (choice?.outcome === 'accepted') {
+    isStandaloneApp.value = true;
+    deferredInstallPrompt.value = null;
+  }
+}
+
+// Empty Wipe & New Instance Setup Wizard
+const resetModalOpen = ref(false);
+const resetError = ref('');
+const resetForm = reactive({
+  mode: 'new_instance_setup' as 'empty_only' | 'new_instance_setup',
+  storeName: '',
+  activityId: 'grocery',
+  useCustomActivity: false,
+  customActivityName: '',
+  customActivitySubtitle: '',
+  customCategoriesText: '',
+  customUnitsText: '',
+  customAttributeLabel: '',
+  phone: '',
+  address: '',
+  taxNumber: '',
+  vatPercent: 0,
+  receiptFooter: 'شكراً لتعاملكم معنا — أهلاً بكم دائماً',
+  mainTreasuryName: 'الخزينة الرئيسية',
+  openingCashBalance: 0,
+  ownerName: 'صاحب المحل',
+  ownerPin: '',
+  requireLoginOnStart: true,
+  allowNegativeStock: false,
+  autoPrintAfterSale: true,
+  confirmPhrase: '',
+});
+
+function openResetModal(mode: 'empty_only' | 'new_instance_setup') {
+  resetForm.mode = mode;
+  resetForm.storeName = mode === 'new_instance_setup' ? '' : snapshot.value?.settings?.storeName || '';
+  resetForm.activityId = snapshot.value?.settings?.activityId || 'grocery';
+  resetForm.useCustomActivity = false;
+  resetForm.customActivityName = '';
+  resetForm.customActivitySubtitle = '';
+  resetForm.customCategoriesText = '';
+  resetForm.customUnitsText = '';
+  resetForm.customAttributeLabel = '';
+  resetForm.ownerName = currentUser.value?.name || 'صاحب المحل';
+  resetForm.ownerPin = '';
+  resetForm.confirmPhrase = '';
+  resetError.value = '';
+  resetModalOpen.value = true;
+}
+
+async function submitResetDatabase() {
+  if (resetForm.mode === 'new_instance_setup' && resetForm.useCustomActivity && !resetForm.customActivityName.trim()) {
+    resetError.value = 'يرجى إدخال اسم النشاط التجاري المخصص.';
+    return;
+  }
+  busy.value = true;
+  resetError.value = '';
+  try {
+    const customCategories = resetForm.customCategoriesText
+      .split(/[,،]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const customUnits = resetForm.customUnitsText
+      .split(/[,،]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const payload = {
+      ...resetForm,
+      activityId: resetForm.useCustomActivity ? 'custom' : resetForm.activityId,
+      customActivityName: resetForm.useCustomActivity ? resetForm.customActivityName.trim() : '',
+      customActivitySubtitle: resetForm.useCustomActivity ? resetForm.customActivitySubtitle.trim() : '',
+      customCategories: resetForm.useCustomActivity ? customCategories : [],
+      customUnits: resetForm.useCustomActivity ? customUnits : [],
+      customAttributeLabel: resetForm.useCustomActivity ? resetForm.customAttributeLabel.trim() : '',
+    };
+    const res = await apiFetch<{ ok: boolean; token: string; user: any; mode: string }>(
+      '/api/database/reset-empty',
+      {
+        method: 'POST',
+        body: payload,
+      }
+    );
+    if (res.token) setAuthToken(res.token);
+    if (res.user?.id) currentUserId.value = res.user.id;
+    resetModalOpen.value = false;
+    await refresh();
+    emit(
+      'notify',
+      resetForm.mode === 'empty_only'
+        ? 'تم مسح جميع البيانات وإعادة قاعدة البيانات لنسخة فارغة.'
+        : 'تم تصفير قاعدة البيانات وإنشاء النسخة الجديدة بنجاح.'
+    );
+  } catch (err: any) {
+    resetError.value =
+      err?.data?.statusMessage || err?.data?.message || err?.message || 'تعذر تنفيذ إعادة التهيئة';
+  } finally {
+    busy.value = false;
+  }
 }
 
 function fmt(val: unknown): string {

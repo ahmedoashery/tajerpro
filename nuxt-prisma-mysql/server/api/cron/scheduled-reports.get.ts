@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import { createError, defineEventHandler, getHeader } from 'h3';
 import { buildDashboardAndAlerts, buildReportsPayload } from '../../utils/analytics';
+import { requirePermission } from '../../utils/crypto';
 import { getPrisma, isDatabaseConfigured } from '../../utils/prisma';
 
 export default defineEventHandler(async (event) => {
@@ -7,9 +9,14 @@ export default defineEventHandler(async (event) => {
   const cronSecret = String(cfg.cronSecret || process.env.CRON_SECRET || '').trim();
   if (cronSecret) {
     const auth = getHeader(event, 'authorization') || '';
-    if (auth !== `Bearer ${cronSecret}`) {
+    const expected = `Bearer ${cronSecret}`;
+    const a = Buffer.from(auth, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
       throw createError({ statusCode: 401, statusMessage: 'Unauthorized cron call' });
     }
+  } else {
+    await requirePermission(event, 'manage_settings');
   }
 
   if (!isDatabaseConfigured()) {

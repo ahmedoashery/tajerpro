@@ -39,7 +39,7 @@ export function registerCommerceRoutes(
   // Create new product
   app.post('/api/products', (req, res) => {
     try {
-      if (!auth.checkActorPerm(req, res, 'edit_prices_stock')) return;
+      if (!auth.checkAnyActorPerm(req, res, ['edit_prices_stock', 'manage_purchases'])) return;
       const actor = auth.getActorContext(req);
       const result = storeDb.createProduct({
         ...req.body,
@@ -178,6 +178,40 @@ export function registerCommerceRoutes(
     }
   });
 
+  // Update an existing completed sales invoice (atomic stock/ledger reversal + reapplication)
+  app.patch('/api/invoices/:id', (req, res) => {
+    try {
+      if (!auth.checkActorPerm(req, res, 'pos_sell')) return;
+      const actor = auth.getActorContext(req);
+      const result = storeDb.updateSaleInvoice(req.params.id, {
+        ...req.body,
+        cashierName: actor?.name || 'الكاشير',
+      });
+      storeDb.logAudit({
+        actorUserId: actor?.id || 'usr-owner',
+        actorName: actor?.name || 'صاحب المحل',
+        action: `تعديل فاتورة مبيعات (${result.invoice.invoiceNumber}) — الصافي الجديد ${result.invoice.grandTotal} ج.م`,
+        category: 'data',
+        target: result.invoice.id,
+      });
+      for (let i = 0; i < result.updatedProducts.length; i++) {
+        wsHub.broadcast({
+          type: 'stock:updated',
+          product: result.updatedProducts[i],
+          movement: result.movements[i],
+        });
+      }
+      const dashboard = storeDb.getDashboardSummary();
+      wsHub.broadcast({
+        type: 'state:refresh',
+        reason: `تم تعديل الفاتورة ${result.invoice.invoiceNumber}`,
+      });
+      res.json({ ...result, dashboard });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'تعذر تعديل الفاتورة' });
+    }
+  });
+
   // Return invoice & restore stock immediately
   app.post('/api/invoices/:id/return', (req, res) => {
     try {
@@ -285,6 +319,41 @@ export function registerCommerceRoutes(
       res.status(201).json(result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'تعذر حفظ فاتورة المشتريات' });
+    }
+  });
+
+  // Update Purchase Order & reconcile stock/supplier/treasury atomically
+  app.patch('/api/purchases/:id', (req, res) => {
+    try {
+      if (!auth.checkActorPerm(req, res, 'manage_purchases')) return;
+      const actor = auth.getActorContext(req);
+      const result = storeDb.updatePurchaseOrder(req.params.id, {
+        ...req.body,
+        actorName: actor?.name || 'المسؤول',
+      });
+      storeDb.logAudit({
+        actorUserId: actor?.id || 'usr-owner',
+        actorName: actor?.name || 'صاحب المحل',
+        action: `تعديل فاتورة مشتريات (${result.purchase.purchaseNumber}) — الإجمالي الجديد ${result.purchase.grandTotal} ج.م`,
+        category: 'data',
+        target: result.purchase.id,
+      });
+      for (let i = 0; i < result.updatedProducts.length; i++) {
+        if (result.movements[i]) {
+          wsHub.broadcast({
+            type: 'stock:updated',
+            product: result.updatedProducts[i],
+            movement: result.movements[i],
+          });
+        }
+      }
+      wsHub.broadcast({
+        type: 'state:refresh',
+        reason: `تم تعديل فاتورة المشتريات ${result.purchase.purchaseNumber}`,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'تعذر تعديل فاتورة المشتريات' });
     }
   });
 

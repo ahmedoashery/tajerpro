@@ -104,18 +104,18 @@ export function StocktakeModal({
       >
         <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
           <div>
-            <h3 className="font-display text-base font-bold flex items-center gap-2">
+            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <ClipboardCheck className="h-4 w-4 text-emerald-600" />
               <span>الجرد الفعلي ومطابقة كميات المخزون</span>
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               أدخل الكميات المعدودة فعلياً على الأرفف ليتم احتساب الفائض/العجز وتعديل الرصيد في حركة واحدة
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <X className="h-4 w-4" />
           </button>
@@ -129,7 +129,7 @@ export function StocktakeModal({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="بحث سريع في أصناف الجرد..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-3 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-3 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
           <input
@@ -137,7 +137,7 @@ export function StocktakeModal({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="سبب/مرجع الجرد..."
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
           />
         </div>
 
@@ -162,8 +162,8 @@ export function StocktakeModal({
                   const diff = Number((actual - p.stockQty).toFixed(3));
                   return (
                     <tr key={p.id}>
-                      <td className="px-3 py-2 font-semibold">{p.name}</td>
-                      <td className="px-3 py-2 font-mono-num text-slate-500">
+                      <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">{p.name}</td>
+                      <td className="px-3 py-2 font-mono-num text-slate-500 dark:text-slate-400">
                         {formatNum(p.stockQty)} {p.unit}
                       </td>
                       <td className="px-3 py-2">
@@ -175,16 +175,16 @@ export function StocktakeModal({
                           onChange={(e) =>
                             setCounts((prev) => ({ ...prev, [p.id]: e.target.value }))
                           }
-                          className="w-24 rounded border border-slate-200 bg-white px-2 py-1 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                          className="w-24 rounded border border-slate-200 bg-white px-2 py-1 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                         />
                       </td>
                       <td className="px-3 py-2 font-mono-num font-bold">
                         {diff === 0 ? (
                           <span className="text-slate-400">متطابق</span>
                         ) : diff > 0 ? (
-                          <span className="text-emerald-600">+{formatNum(diff)}</span>
+                          <span className="text-emerald-600 dark:text-emerald-400">+{formatNum(diff)}</span>
                         ) : (
-                          <span className="text-rose-600">{formatNum(diff)}</span>
+                          <span className="text-rose-600 dark:text-rose-400">{formatNum(diff)}</span>
                         )}
                       </td>
                     </tr>
@@ -194,13 +194,13 @@ export function StocktakeModal({
           </table>
         </div>
 
-        {errorMsg && <div className="text-xs font-medium text-rose-600">{errorMsg}</div>}
+        {errorMsg && <div className="text-xs font-medium text-rose-600 dark:text-rose-400">{errorMsg}</div>}
 
         <div className="flex justify-end gap-2 pt-1">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             إلغاء
           </button>
@@ -301,18 +301,18 @@ export function BulkPriceModal({
         className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 space-y-4"
       >
         <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
-          <h3 className="font-display text-base font-bold flex items-center gap-2">
+          <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Percent className="h-4 w-4 text-amber-600" />
             <span>تعديل الأسعار جماعياً</span>
           </h3>
-          <button type="button" onClick={onClose}>
-            <X className="h-4 w-4 text-slate-400" />
+          <button type="button" onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="space-y-3 text-xs">
           <div>
-            <label className="block font-medium mb-1">نطاق الأصناف المشمولة</label>
+            <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">نطاق الأصناف المشمولة</label>
             <select
               value={bulkForm.scope}
               onChange={(e) =>
@@ -321,7 +321,7 @@ export function BulkPriceModal({
                   scope: e.target.value as 'selected' | 'category' | 'all',
                 })
               }
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             >
               {selectedProductIds.length > 0 && (
                 <option value="selected">الأصناف المحددة فقط ({selectedProductIds.length})</option>
@@ -333,11 +333,11 @@ export function BulkPriceModal({
 
           {bulkForm.scope === 'category' && (
             <div>
-              <label className="block font-medium mb-1">القسم المستهدف</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">القسم المستهدف</label>
               <select
                 value={bulkForm.category}
                 onChange={(e) => setBulkForm({ ...bulkForm, category: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
                 {activeActivity.categories.map((c) => (
                   <option key={c} value={c}>
@@ -350,26 +350,26 @@ export function BulkPriceModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium mb-1">نوع التعديل</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">نوع التعديل</label>
               <select
                 value={bulkForm.mode}
                 onChange={(e) =>
                   setBulkForm({ ...bulkForm, mode: e.target.value as 'percent' | 'fixed' })
                 }
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
                 <option value="percent">نسبة مئوية (%)</option>
                 <option value="fixed">مبلغ ثابت (ج.م)</option>
               </select>
             </div>
             <div>
-              <label className="block font-medium mb-1">الأسعار المستهدفة</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">الأسعار المستهدفة</label>
               <select
                 value={bulkForm.target}
                 onChange={(e) =>
                   setBulkForm({ ...bulkForm, target: e.target.value as 'sale' | 'cost' | 'both' })
                 }
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
                 <option value="sale">سعر البيع فقط</option>
                 {canViewCosts && <option value="cost">سعر التكلفة فقط</option>}
@@ -379,7 +379,7 @@ export function BulkPriceModal({
           </div>
 
           <div>
-            <label className="block font-medium mb-1">
+            <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">
               القيمة (
               {bulkForm.mode === 'percent' ? '% موجب للزيادة أو سالب للخصم' : 'ج.م موجب أو سالب'})
             </label>
@@ -389,27 +389,27 @@ export function BulkPriceModal({
               required
               value={bulkForm.value}
               onChange={(e) => setBulkForm({ ...bulkForm, value: Number(e.target.value) })}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
           <div>
-            <label className="block font-medium mb-1">سبب التعديل الجماعي</label>
+            <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">سبب التعديل الجماعي</label>
             <input
               value={bulkForm.reason}
               onChange={(e) => setBulkForm({ ...bulkForm, reason: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
         </div>
 
-        {errorMsg && <div className="text-xs font-medium text-rose-600">{errorMsg}</div>}
+        {errorMsg && <div className="text-xs font-medium text-rose-600 dark:text-rose-400">{errorMsg}</div>}
 
         <div className="flex justify-end gap-2 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             إلغاء
           </button>
@@ -442,16 +442,16 @@ export function StockMovementsModal({ open, movements, onClose }: StockMovements
       <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 space-y-4 max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
           <div>
-            <h3 className="font-display text-base font-bold flex items-center gap-2">
+            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Activity className="h-4 w-4 text-emerald-600" />
               <span>سجل حركة المخزن التفصيلي ({movements.length})</span>
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               متابعة كافة عمليات الصرف والبيع والمرتجع والتوريد والجرد اللحظي
             </p>
           </div>
-          <button type="button" onClick={onClose}>
-            <X className="h-4 w-4 text-slate-400" />
+          <button type="button" onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">
+            <X className="h-4 w-4" />
           </button>
         </div>
 
@@ -462,7 +462,7 @@ export function StockMovementsModal({ open, movements, onClose }: StockMovements
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="بحث باسم الصنف أو السبب أو المسؤول..."
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-3 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
           />
         </div>
 
@@ -633,7 +633,7 @@ export function BatchesFefoModal({
             className="grid grid-cols-1 gap-2.5 sm:grid-cols-6 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/60"
           >
             <div className="sm:col-span-2">
-              <label className="block font-medium mb-1">الصنف</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">الصنف</label>
               <SearchableSelect
                 value={batchForm.productId}
                 onChange={(pid) => {
@@ -650,26 +650,26 @@ export function BatchesFefoModal({
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">كود التشغيلة</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">كود التشغيلة</label>
               <input
                 required
                 value={batchForm.batchCode}
                 onChange={(e) => setBatchForm((p) => ({ ...p, batchCode: e.target.value }))}
                 placeholder="LOT-2026-01"
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">تاريخ الانتهاء</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">تاريخ الانتهاء</label>
               <input
                 type="date"
                 value={batchForm.expiryDate}
                 onChange={(e) => setBatchForm((p) => ({ ...p, expiryDate: e.target.value }))}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">الكمية</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">الكمية</label>
               <input
                 type="number"
                 required
@@ -677,7 +677,7 @@ export function BatchesFefoModal({
                 step="any"
                 value={batchForm.qty}
                 onChange={(e) => setBatchForm((p) => ({ ...p, qty: Number(e.target.value) }))}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
             <div className="flex items-end">
@@ -699,7 +699,7 @@ export function BatchesFefoModal({
             value={batchSearch}
             onChange={(e) => setBatchSearch(e.target.value)}
             placeholder="بحث باسم الصنف أو رقم التشغيلة..."
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-3 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
           />
         </div>
 
@@ -940,23 +940,23 @@ export function PromotionsModal({
             className="grid grid-cols-1 gap-2.5 sm:grid-cols-6 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/60"
           >
             <div className="sm:col-span-2">
-              <label className="block font-medium mb-1">اسم العرض الترويجي</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">اسم العرض الترويجي</label>
               <input
                 required
                 value={promoForm.name}
                 onChange={(e) => setPromoForm((p) => ({ ...p, name: e.target.value }))}
                 placeholder="خصم عطلة نهاية الأسبوع 10%"
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 dark:border-slate-700 dark:bg-slate-900"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">نوع العرض</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">نوع العرض</label>
               <select
                 value={promoForm.ruleType}
                 onChange={(e) =>
                   setPromoForm((p) => ({ ...p, ruleType: e.target.value as PromotionRuleType }))
                 }
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 dark:border-slate-700 dark:bg-slate-900"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               >
                 <option value="percent">نسبة مئوية %</option>
                 <option value="fixed">مبلغ ثابت ج.م</option>
@@ -964,7 +964,7 @@ export function PromotionsModal({
               </select>
             </div>
             <div>
-              <label className="block font-medium mb-1">القيمة</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">القيمة</label>
               <input
                 type="number"
                 required
@@ -972,11 +972,11 @@ export function PromotionsModal({
                 step="0.01"
                 value={promoForm.value}
                 onChange={(e) => setPromoForm((p) => ({ ...p, value: Number(e.target.value) }))}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">الحد الأدنى للفاتورة</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">الحد الأدنى للفاتورة</label>
               <input
                 type="number"
                 min={0}
@@ -985,26 +985,26 @@ export function PromotionsModal({
                 onChange={(e) =>
                   setPromoForm((p) => ({ ...p, minSubtotal: Number(e.target.value) }))
                 }
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">أقل كمية</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">أقل كمية</label>
               <input
                 type="number"
                 min={1}
                 step="1"
                 value={promoForm.minQty}
                 onChange={(e) => setPromoForm((p) => ({ ...p, minQty: Number(e.target.value) }))}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="block font-medium mb-1">تصنيف مستهدف (اختياري)</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">تصنيف مستهدف (اختياري)</label>
               <select
                 value={promoForm.category}
                 onChange={(e) => setPromoForm((p) => ({ ...p, category: e.target.value }))}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 dark:border-slate-700 dark:bg-slate-900"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               >
                 <option value="all">كل التصنيفات</option>
                 {activeActivity.categories.map((cat) => (
@@ -1015,7 +1015,7 @@ export function PromotionsModal({
               </select>
             </div>
             <div className="sm:col-span-2">
-              <label className="block font-medium mb-1">صنف محدد (اختياري)</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">صنف محدد (اختياري)</label>
               <SearchableSelect
                 value={promoForm.productId}
                 onChange={(pid) => setPromoForm((p) => ({ ...p, productId: pid }))}
@@ -1087,7 +1087,7 @@ export function PromotionsModal({
                             type="button"
                             disabled={saving}
                             onClick={() => handleToggle(pr)}
-                            className="rounded border border-slate-200 px-2 py-1 text-[11px] font-semibold hover:bg-slate-100 dark:border-slate-700"
+                            className="rounded border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                           >
                             {pr.active ? 'إيقاف' : 'تفعيل'}
                           </button>

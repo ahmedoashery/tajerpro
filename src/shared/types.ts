@@ -3,7 +3,8 @@ export type StoreActivityId =
   | 'apparel'
   | 'electronics'
   | 'cosmetics'
-  | 'hardware';
+  | 'hardware'
+  | (string & {});
 
 export type PaymentMethod =
   | 'cash'
@@ -181,6 +182,7 @@ export interface StoreSettings {
   allowNegativeStock: boolean;
   autoPrintAfterSale: boolean;
   requireLoginOnStart: boolean;
+  setupCompleted?: boolean;
   printTemplate: PrintTemplateSettings;
   loyaltyConfig?: LoyaltyConfig;
   dbDriver: 'sqlite' | 'mysql';
@@ -341,6 +343,7 @@ export interface Customer {
   id: string;
   name: string;
   phone: string;
+  openingBalance?: number;
   balanceDue: number;
   totalPurchases: number;
   creditLimit?: number;
@@ -439,6 +442,7 @@ export interface Supplier {
   name: string;
   phone: string;
   category: string;
+  openingBalance?: number;
   balanceDue: number;
   notes?: string;
   lastSupplyAt: string | null;
@@ -996,6 +1000,11 @@ export interface DataImportSummary {
   errors: string[];
 }
 
+export interface ProductImportOptions {
+  duplicateMode?: 'update' | 'skip';
+  stockUpdateMode?: 'replace' | 'add' | 'ignore';
+}
+
 export interface BootstrapSnapshot {
   settings: StoreSettings;
   paymentConfig: PaymentGatewayConfig;
@@ -1231,6 +1240,41 @@ export interface SalesQuotation {
   convertedInvoiceId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EmptyDatabaseSetupInput {
+  mode: 'empty_only' | 'new_instance_setup';
+  confirmPhrase?: string;
+  storeName?: string;
+  activityId?: StoreActivityId;
+  customActivityName?: string;
+  customActivitySubtitle?: string;
+  customCategories?: string[];
+  customUnits?: string[];
+  customAttributeLabel?: string;
+  phone?: string;
+  address?: string;
+  taxNumber?: string;
+  vatPercent?: number;
+  receiptFooter?: string;
+  openingCashBalance?: number;
+  mainTreasuryName?: string;
+  ownerName?: string;
+  ownerPin?: string;
+  cleanStaffOnly?: boolean;
+  requireLoginOnStart?: boolean;
+  allowNegativeStock?: boolean;
+  autoPrintAfterSale?: boolean;
+  archiveBeforeReset?: boolean;
+}
+
+export interface DatabaseResetResult {
+  ok: boolean;
+  mode: 'empty_only' | 'new_instance_setup';
+  archiveFileName?: string | null;
+  token?: string;
+  user?: StaffUser;
+  snapshot: BootstrapSnapshot;
 }
 
 

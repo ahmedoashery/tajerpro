@@ -1,5 +1,6 @@
 import {
   Calendar,
+  Copy,
   Edit3,
   FileSpreadsheet,
   Image as ImageIcon,
@@ -13,10 +14,11 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePrint } from '../context/PrintContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
+import { useSectionPrefs, type SectionDefinition } from '../hooks/useSectionPrefs';
 import type {
   DashboardSummary,
   DocumentTemplateArtifact,
@@ -44,7 +46,16 @@ import {
   InfiniteTableFooter,
   useExcelTableFilter,
 } from './ui/ExcelColumnFilter';
+import { RowContextMenu, type RowContextMenuState } from './ui/RowContextMenu';
 import { SearchableSelect } from './ui/SearchableSelect';
+import { ViewCustomizerBar } from './ui/ViewCustomizerBar';
+
+const EXPENSES_SECTIONS: SectionDefinition[] = [
+  { id: 'kpis_strip', label: 'بطاقات ملخص المصروفات والسيولة' },
+  { id: 'treasuries_strip', label: 'أرصدة الخزائن السريعة' },
+  { id: 'recurring_panel', label: 'المصروفات المجدولة الدورية' },
+  { id: 'analytics_chart', label: 'التحليل البياني للمصروفات' },
+];
 
 interface ExpensesViewProps {
   expenses: StoreExpense[];
@@ -130,6 +141,13 @@ export function ExpensesView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [editTarget, setEditTarget] = useState<StoreExpense | null>(null);
+  const [contextMenu, setContextMenu] = useState<RowContextMenuState<StoreExpense> | null>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+
+  const { isVisible, toggleSection, showAll, resetSections } = useSectionPrefs(
+    'expenses',
+    EXPENSES_SECTIONS
+  );
 
   useEffect(() => {
     if (activeTreasuries.length > 0 && !activeTreasuries.some((t) => t.id === treasuryId)) {
@@ -210,7 +228,8 @@ export function ExpensesView({
     sentinelRef,
   } = useInfiniteScroll(excel.filteredRows, {
     batchSize: 20,
-    resetKey: `${debouncedSearch}-${dateFrom}-${dateTo}-${filterTreasuryId}-${excel.activeFilterKeys.join(',')}-${excel.sortState.columnKey}`,
+    resetKey: `${debouncedSearch}-${dateFrom}-${dateTo}-${filterTreasuryId}-${viewMode}-${excel.activeFilterKeys.join(',')}-${excel.sortState.columnKey}`,
+    rootRef: listScrollRef,
   });
 
   const filteredTotal = useMemo(
@@ -357,6 +376,13 @@ export function ExpensesView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <ViewCustomizerBar
+            sections={EXPENSES_SECTIONS}
+            isVisible={isVisible}
+            onToggle={toggleSection}
+            onShowAll={showAll}
+            onReset={resetSections}
+          />
           <button
             type="button"
             onClick={() => printDocument(printPayload)}
@@ -458,6 +484,7 @@ export function ExpensesView({
       </div>
 
       {/* KPI Strip */}
+      {isVisible('kpis_strip') && (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="text-xs text-slate-500">مصروفات اليوم</div>
@@ -505,9 +532,10 @@ export function ExpensesView({
           </div>
         </div>
       </div>
+      )}
 
       {/* Live Treasuries Quick Filter Strip */}
-      {activeTreasuries.length > 0 && (
+      {isVisible('treasuries_strip') && activeTreasuries.length > 0 && (
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
           <div className="mb-2 flex items-center justify-between text-xs">
             <span className="font-semibold text-slate-700 dark:text-slate-200">
@@ -560,6 +588,7 @@ export function ExpensesView({
       )}
 
       {/* Scheduled Recurring Expenses Panel */}
+      {isVisible('recurring_panel') && (
       <RecurringExpensesPanel
         recurringExpenses={recurringExpenses}
         activeTreasuries={activeTreasuries}
@@ -568,6 +597,7 @@ export function ExpensesView({
         apiFetch={apiFetch}
         onMutated={onMutated}
       />
+      )}
 
       {/* Add Expense + Category / Treasury Analytics */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
@@ -602,19 +632,19 @@ export function ExpensesView({
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block font-medium mb-1">بيان المصروف</label>
+                <label className="block font-medium mb-1 text-slate-700 dark:text-slate-200">بيان المصروف</label>
                 <input
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="مثال: فاتورة إنترنت المحل / مشال بضاعة"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="block font-medium mb-1">التصنيف</label>
+                  <label className="block font-medium mb-1 text-slate-700 dark:text-slate-200">التصنيف</label>
                   <SearchableSelect
                     value={category}
                     onChange={(v) => setCategory(v as ExpenseCategory)}
@@ -625,7 +655,7 @@ export function ExpensesView({
                   />
                 </div>
                 <div>
-                  <label className="block font-medium mb-1">المبلغ (ج.م)</label>
+                  <label className="block font-medium mb-1 text-slate-700 dark:text-slate-200">المبلغ (ج.م)</label>
                   <input
                     required
                     type="number"
@@ -634,35 +664,35 @@ export function ExpensesView({
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
                     placeholder="0.00"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="block font-medium mb-1">تاريخ المصروف</label>
+                  <label className="block font-medium mb-1 text-slate-700 dark:text-slate-200">تاريخ المصروف</label>
                   <input
                     type="date"
                     value={expenseDate}
                     onChange={(e) => setExpenseDate(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
                 <div>
-                  <label className="block font-medium mb-1">رقم الإيصال / المرجع</label>
+                  <label className="block font-medium mb-1 text-slate-700 dark:text-slate-200">رقم الإيصال / المرجع</label>
                   <input
                     value={receiptRef}
                     onChange={(e) => setReceiptRef(e.target.value)}
                     placeholder="اختياري: ELC-901"
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
 
               {activeTreasuries.length > 0 ? (
                 <div>
-                  <label className="block font-medium mb-1">الخزينة المصروف منها</label>
+                  <label className="block font-medium mb-1 text-slate-700 dark:text-slate-200">الخزينة المصروف منها</label>
                   <SearchableSelect
                     value={treasuryId}
                     onChange={(v) => {
@@ -694,7 +724,7 @@ export function ExpensesView({
                 </div>
               ) : (
                 <div>
-                  <label className="block font-medium mb-1">جهة الصرف</label>
+                  <label className="block font-medium mb-1 text-slate-700 dark:text-slate-200">جهة الصرف</label>
                   <SearchableSelect
                     value={paymentSource}
                     onChange={(v) =>
@@ -710,16 +740,16 @@ export function ExpensesView({
               )}
 
               <div>
-                <label className="block font-medium mb-1">ملاحظات إضافية (اختياري)</label>
+                <label className="block font-medium mb-1 text-slate-700 dark:text-slate-200">ملاحظات إضافية (اختياري)</label>
                 <input
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="تفاصيل إضافية أو اسم المستلم..."
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
 
-              {errMsg && <div className="text-rose-600 font-medium">{errMsg}</div>}
+              {errMsg && <div className="text-rose-600 dark:text-rose-400 font-medium">{errMsg}</div>}
 
               <button
                 type="submit"
@@ -732,6 +762,7 @@ export function ExpensesView({
           </form>
         )}
 
+        {isVisible('analytics_chart') && (
         <div
           className={`${canManageExpenses ? 'lg:col-span-7' : 'lg:col-span-12'} rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 space-y-3`}
         >
@@ -832,6 +863,7 @@ export function ExpensesView({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Filter & Expenses Ledger Table */}
@@ -845,7 +877,7 @@ export function ExpensesView({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="بحث بالبيان، الإيصال، الخزينة، أو المسؤول..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-xs focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
 
@@ -911,7 +943,7 @@ export function ExpensesView({
                     setDateFrom(e.target.value);
                   }}
                   aria-label="من تاريخ"
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono-num text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono-num text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
                 <span className="text-slate-400">—</span>
                 <input
@@ -922,7 +954,7 @@ export function ExpensesView({
                     setDateTo(e.target.value);
                   }}
                   aria-label="إلى تاريخ"
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono-num text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono-num text-[11px] text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
                 {(dateFrom || dateTo) && (
                   <button
@@ -950,7 +982,7 @@ export function ExpensesView({
         </div>
 
         {viewMode === 'cards' ? (
-          <div className="p-3.5">
+          <div ref={listScrollRef} className="p-3.5 max-h-[500px] overflow-auto">
             {visibleExpenses.length === 0 ? (
               <div className="py-10 text-center text-xs text-slate-500">
                 لا توجد مصروفات مطابقة للتصفية الحالية.
@@ -960,6 +992,10 @@ export function ExpensesView({
                 {visibleExpenses.map((ex) => (
                   <div
                     key={ex.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setContextMenu({ x: e.clientX, y: e.clientY, data: ex });
+                    }}
                     className="rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 dark:border-slate-800 dark:bg-slate-950/40 space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -1035,7 +1071,7 @@ export function ExpensesView({
             )}
           </div>
         ) : (
-        <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+        <div ref={listScrollRef} className="overflow-auto max-h-[460px]">
           <table className="w-full text-right text-xs">
             <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
               <tr>
@@ -1117,7 +1153,14 @@ export function ExpensesView({
                 </tr>
               ) : (
                 visibleExpenses.map((ex) => (
-                  <tr key={ex.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  <tr
+                    key={ex.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setContextMenu({ x: e.clientX, y: e.clientY, data: ex });
+                    }}
+                    className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                  >
                     <td className="px-3 py-3">
                       <div className="font-semibold text-slate-900 dark:text-white">{ex.title}</div>
                       {(ex.receiptRef || ex.notes) && (
@@ -1213,6 +1256,62 @@ export function ExpensesView({
             setEditTarget(null);
             onMutated(msg);
           }}
+        />
+      )}
+
+      {contextMenu && (
+        <RowContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.data.title}
+          subtitle={`${EXPENSE_CATEGORY_LABELS[contextMenu.data.category]} · ${formatEGP(contextMenu.data.amount)}`}
+          onClose={() => setContextMenu(null)}
+          items={[
+            ...(canManageExpenses
+              ? [
+                  {
+                    id: 'edit',
+                    label: 'تعديل بند المصروف',
+                    icon: <Edit3 className="h-3.5 w-3.5" />,
+                    onClick: () => handleOpenEdit(contextMenu.data),
+                  },
+                  {
+                    id: 'duplicate',
+                    label: 'تكرار في نموذج التسجيل',
+                    icon: <Copy className="h-3.5 w-3.5" />,
+                    onClick: () => {
+                      setTitle(contextMenu.data.title);
+                      setCategory(contextMenu.data.category);
+                      setAmount(String(contextMenu.data.amount));
+                      if (contextMenu.data.treasuryId) setTreasuryId(contextMenu.data.treasuryId);
+                      setPaymentSource(contextMenu.data.paymentSource);
+                      setNotes(contextMenu.data.notes || '');
+                    },
+                  },
+                ]
+              : []),
+            {
+              id: 'copy_title',
+              label: 'نسخ البيان والمبلغ',
+              icon: <Copy className="h-3.5 w-3.5" />,
+              onClick: () =>
+                navigator.clipboard
+                  ?.writeText(`${contextMenu.data.title} — ${formatEGP(contextMenu.data.amount)}`)
+                  .catch(() => undefined),
+            },
+            ...(canManageExpenses
+              ? [
+                  {
+                    id: 'delete',
+                    label: 'حذف المصروف',
+                    icon: <Trash2 className="h-3.5 w-3.5" />,
+                    danger: true,
+                    dividerBefore: true,
+                    onClick: () => setConfirmDeleteId(contextMenu.data.id),
+                  },
+                ]
+              : []),
+          ]}
         />
       )}
     </div>

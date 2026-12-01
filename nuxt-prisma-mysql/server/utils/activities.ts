@@ -1,11 +1,12 @@
 export interface StoreActivityProfile {
-  id: 'grocery' | 'apparel' | 'electronics' | 'cosmetics' | 'hardware';
+  id: string;
   nameAr: string;
   subtitleAr: string;
   defaultUnits: string[];
   categories: string[];
   supportsAttributes: boolean;
   attributeLabelAr: string;
+  isCustom?: boolean;
 }
 
 export const STORE_ACTIVITIES: StoreActivityProfile[] = [
@@ -55,3 +56,42 @@ export const STORE_ACTIVITIES: StoreActivityProfile[] = [
     attributeLabelAr: 'المواصفة / المقاس',
   },
 ];
+
+export function isPresetActivityId(activityId: string): boolean {
+  return STORE_ACTIVITIES.some((a) => a.id === activityId);
+}
+
+export function resolveActivitiesList(settings?: {
+  activityId?: string | null;
+  customActivityName?: string | null;
+  customActivitySubtitle?: string | null;
+  customCategoriesJson?: unknown;
+  customUnitsJson?: unknown;
+  customAttributeLabel?: string | null;
+} | null): StoreActivityProfile[] {
+  const customName = String(settings?.customActivityName || '').trim();
+  const activeId = String(settings?.activityId || '').trim();
+  if (!customName && (!activeId || isPresetActivityId(activeId))) {
+    return STORE_ACTIVITIES;
+  }
+
+  const cats = Array.isArray(settings?.customCategoriesJson)
+    ? (settings?.customCategoriesJson as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
+    : [];
+  const units = Array.isArray(settings?.customUnitsJson)
+    ? (settings?.customUnitsJson as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
+    : [];
+
+  const customProfile: StoreActivityProfile = {
+    id: activeId && !isPresetActivityId(activeId) ? activeId : 'custom',
+    nameAr: customName || activeId || 'نشاط تجاري مخصص',
+    subtitleAr: String(settings?.customActivitySubtitle || '').trim() || 'نشاط مخصص تم إنشاؤه عند تهيئة قاعدة البيانات',
+    defaultUnits: units.length > 0 ? units : ['قطعة', 'علبة', 'كيلو', 'كرتونة'],
+    categories: cats.length > 0 ? cats : ['عام', 'أصناف رئيسية'],
+    supportsAttributes: true,
+    attributeLabelAr: String(settings?.customAttributeLabel || '').trim() || 'المواصفة',
+    isCustom: true,
+  };
+
+  return [...STORE_ACTIVITIES, customProfile];
+}

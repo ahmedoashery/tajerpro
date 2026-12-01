@@ -19,6 +19,8 @@ interface SearchableSelectProps {
   className?: string;
   batchSize?: number;
   usePortal?: boolean;
+  wrapSublabel?: boolean;
+  hideTriggerSublabel?: boolean;
 }
 
 export function SearchableSelect({
@@ -31,6 +33,8 @@ export function SearchableSelect({
   className = '',
   batchSize = 20,
   usePortal = false,
+  wrapSublabel = false,
+  hideTriggerSublabel = false,
 }: SearchableSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -94,7 +98,7 @@ export function SearchableSelect({
       const el = rootRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16);
+      const width = Math.min(Math.max(rect.width, wrapSublabel ? 360 : 280), window.innerWidth - 16);
       const spaceBelow = window.innerHeight - rect.bottom;
       const openUpward = spaceBelow < 290 && rect.top > 300;
       const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
@@ -112,7 +116,7 @@ export function SearchableSelect({
       window.removeEventListener('resize', syncPos);
       window.removeEventListener('scroll', syncPos, true);
     };
-  }, [open, usePortal]);
+  }, [open, usePortal, wrapSublabel]);
 
   useEffect(() => {
     if (open) {
@@ -150,8 +154,8 @@ export function SearchableSelect({
       }
       className={
         usePortal
-          ? 'rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900'
-          : 'absolute right-0 left-0 top-full z-50 mt-1.5 min-w-[240px] rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900'
+          ? 'rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:shadow-2xl dark:shadow-black/50'
+          : 'absolute right-0 left-0 top-full z-50 mt-1.5 min-w-[240px] rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:shadow-2xl dark:shadow-black/50'
       }
     >
       {/* Debounced Search Input */}
@@ -164,13 +168,13 @@ export function SearchableSelect({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={searchPlaceholder}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-7 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-7 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:bg-slate-950"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
               aria-label="مسح البحث"
             >
               <X className="h-3.5 w-3.5" />
@@ -183,10 +187,10 @@ export function SearchableSelect({
       <div
         ref={listRef}
         onScroll={handleScroll}
-        className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70"
+        className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70"
       >
         {visibleSlice.length === 0 ? (
-          <div className="px-3 py-5 text-center text-xs text-slate-500">
+          <div className="px-3 py-5 text-center text-xs text-slate-500 dark:text-slate-400">
             لا توجد نتائج مطابقة للبحث
           </div>
         ) : (
@@ -203,18 +207,26 @@ export function SearchableSelect({
                 className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-right text-xs transition-colors ${
                   isSelected
                     ? 'bg-emerald-50 font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'
-                    : 'text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800'
+                    : 'text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800/80'
                 }`}
               >
-                <div className="min-w-0 flex-1">
-                  <div className="truncate">{opt.label}</div>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className={wrapSublabel ? 'font-semibold leading-snug break-words' : 'truncate'}>
+                    {opt.label}
+                  </div>
                   {opt.sublabel && (
-                    <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    <div
+                      className={
+                        wrapSublabel
+                          ? 'text-[11px] font-mono-num leading-relaxed text-slate-500 dark:text-slate-400 whitespace-normal break-words'
+                          : 'truncate text-[11px] text-slate-500 dark:text-slate-400'
+                      }
+                    >
                       {opt.sublabel}
                     </div>
                   )}
                 </div>
-                {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
+                {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />}
               </button>
             );
           })
@@ -231,7 +243,7 @@ export function SearchableSelect({
         )}
       </div>
 
-      <div className="border-t border-slate-100 px-3 py-1.5 text-[10px] text-slate-400 font-mono-num flex justify-between dark:border-slate-800">
+      <div className="border-t border-slate-100 px-3 py-1.5 text-[10px] text-slate-400 dark:text-slate-500 font-mono-num flex justify-between dark:border-slate-800">
         <span>المتاح: {filteredOptions.length}</span>
         <span>معروض: {visibleSlice.length}</span>
       </div>
@@ -244,20 +256,20 @@ export function SearchableSelect({
         type="button"
         disabled={disabled}
         onClick={() => !disabled && setOpen((o) => !o)}
-        className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-right text-sm text-slate-900 transition-colors hover:border-slate-300 focus:border-emerald-600 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:hover:border-slate-600"
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-right text-sm text-slate-900 transition-colors hover:border-slate-300 focus:border-emerald-600 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:border-slate-600 dark:focus:bg-slate-900"
       >
-        <span className="truncate">
+        <span className="min-w-0 flex-1 truncate">
           {selectedOption ? (
             <>
-              <span className="font-medium">{selectedOption.label}</span>
-              {selectedOption.sublabel && (
+              <span className="font-semibold">{selectedOption.label}</span>
+              {!hideTriggerSublabel && selectedOption.sublabel && (
                 <span className="mr-1.5 text-xs text-slate-500 dark:text-slate-400">
                   ({selectedOption.sublabel})
                 </span>
               )}
             </>
           ) : (
-            <span className="text-slate-400">{placeholder}</span>
+            <span className="text-slate-400 dark:text-slate-500">{placeholder}</span>
           )}
         </span>
         <ChevronDown

@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2, Menu, PackageX, Server, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, Loader2, Menu, PackageX, Server, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { DashboardView } from './components/DashboardView';
@@ -29,17 +29,31 @@ import {
   type SettingsTargetTab,
   SystemQuickMenuBar,
 } from './components/SystemQuickMenuBar';
+import {
+  SystemSetupWizardModal,
+  type SetupWizardMode,
+} from './components/SystemSetupWizardModal';
 import { TabStrip, type WorkspaceTab } from './components/TabStrip';
 import { AppErrorBoundary } from './components/ui/AppErrorBoundary';
 import { PrintProvider } from './context/PrintContext';
 import { useStoreSync } from './hooks/useStoreSync';
 import type {
   AutoReorderSupplierGroup,
+  DatabaseResetResult,
   ReportSubTab,
   ScheduledReportDigest,
   StoreActivityId,
 } from './shared/types';
 import { getEffectivePermissions } from './utils/formatters';
+import {
+  applyAppThemeToDocument,
+  type AppFontScale,
+  type AppThemeId,
+  loadAppFontScale,
+  loadAppTheme,
+  saveAppFontScale,
+  saveAppTheme,
+} from './utils/themes';
 
 const DEFAULT_TAB_TITLES: Record<NavTabId, string> = {
   dashboard: 'ملخص المحل',
@@ -47,7 +61,7 @@ const DEFAULT_TAB_TITLES: Record<NavTabId, string> = {
   sales_invoice: 'فاتورة مبيعات (جدول)',
   inventory: 'المخزون والأسعار',
   purchases: 'المشتريات والتوريد',
-  invoices: 'الفواتير والأرباح',
+  invoices: 'إدارة الفواتير والأرباح',
   expenses: 'المصروفات والخزينة',
   reports: 'التقارير الشاملة',
   partners_payments: 'العملاء والدفع',
@@ -77,9 +91,11 @@ function AppShell() {
     markAllDigestsRead,
     dismissUrgentAlert,
     showToast,
+    dismissToast,
     refreshBootstrap,
     apiFetch,
     loginWithPin,
+    applyNewAuthSession,
     logoutSession,
   } = useStoreSync();
 
@@ -97,6 +113,8 @@ function AppShell() {
       return false;
     }
   });
+  const [appTheme, setAppTheme] = useState<AppThemeId>(() => loadAppTheme());
+  const [fontScale, setFontScale] = useState<AppFontScale>(() => loadAppFontScale());
 
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginLockedMode, setLoginLockedMode] = useState(false);
@@ -117,11 +135,47 @@ function AppShell() {
     seq: number;
   } | null>(null);
   const [activeDigest, setActiveDigest] = useState<ScheduledReportDigest | null>(null);
+  const [showSetupWizardModal, setShowSetupWizardModal] = useState(false);
+  const [setupWizardMode, setSetupWizardMode] = useState<SetupWizardMode>('new_instance_setup');
+  const [dirtyTabs, setDirtyTabs] = useState<Record<string, boolean>>({});
+  const [pendingTabClose, setPendingTabClose] = useState<{
+    kind: 'single' | 'others' | 'unpinned';
+    targetTabId?: string;
+    dirtyTabIds: string[];
+    dirtyTitles: string[];
+  } | null>(null);
+
+  const setTabDirty = useCallback((tabId: string, dirty: boolean) => {
+    setDirtyTabs((prev) =>
+      Boolean(prev[tabId]) === dirty ? prev : { ...prev, [tabId]: dirty }
+    );
+  }, []);
 
   const openServerConfigWithTab = useCallback((tab: ServerConfigTab = 'server') => {
     setServerConfigTab(tab);
     setShowServerConfigModal(true);
   }, []);
+
+  const openSetupWizard = useCallback((mode: SetupWizardMode = 'new_instance_setup') => {
+    setSetupWizardMode(mode);
+    setShowSetupWizardModal(true);
+  }, []);
+
+  const handleSetupCompleted = useCallback(
+    (res: DatabaseResetResult) => {
+      if (res.user && res.token) {
+        applyNewAuthSession(res.user, res.token, res.snapshot);
+      } else {
+        void refreshBootstrap();
+      }
+      showToast(
+        res.mode === 'new_instance_setup'
+          ? 'تم إنشاء النسخة الجديدة وتحديث بيانات المنشأة بنجاح'
+          : 'تم مسح البيانات وإعادة قاعدة البيانات لنسخة فارغة تماماً'
+      );
+    },
+    [applyNewAuthSession, refreshBootstrap, showToast]
+  );
 
   const handleOpenDigest = useCallback(
     (digest: ScheduledReportDigest) => {
@@ -139,6 +193,12 @@ function AppShell() {
       // ignore storage quota errors
     }
   }, [darkMode]);
+
+  useEffect(() => {
+    applyAppThemeToDocument(appTheme, fontScale);
+    saveAppTheme(appTheme);
+    saveAppFontScale(fontScale);
+  }, [appTheme, fontScale]);
 
   const openOrFocusTab = useCallback(
     (viewId: NavTabId, options?: { forceNew?: boolean; customTitle?: string }) => {
@@ -178,7 +238,7 @@ function AppShell() {
     [snapshot, currentUser]
   );
 
-  const closeTab = useCallback(
+  const executeCloseTab = useCallback(
     (tabId: string) => {
       setTabs((prev) => {
         const target = prev.find((t) => t.id === tabId);
@@ -191,8 +251,32 @@ function AppShell() {
         }
         return nextTabs;
       });
+      setDirtyTabs((prev) => {
+        if (!prev[tabId]) return prev;
+        const next = { ...prev };
+        delete next[tabId];
+        return next;
+      });
     },
     [activeTabId]
+  );
+
+  const closeTab = useCallback(
+    (tabId: string) => {
+      const target = tabs.find((t) => t.id === tabId);
+      if (!target || target.pinned || tabs.length <= 1) return;
+      if (dirtyTabs[tabId]) {
+        setPendingTabClose({
+          kind: 'single',
+          targetTabId: tabId,
+          dirtyTabIds: [tabId],
+          dirtyTitles: [target.title],
+        });
+        return;
+      }
+      executeCloseTab(tabId);
+    },
+    [tabs, dirtyTabs, executeCloseTab]
   );
 
   const togglePinTab = useCallback((tabId: string) => {
@@ -217,17 +301,45 @@ function AppShell() {
     });
   }, []);
 
-  const closeOtherTabs = useCallback((tabId: string) => {
-    setTabs((prev) => {
-      const next = prev.filter((t) => t.id === tabId || t.pinned);
-      if (!next.some((t) => t.id === activeTabId)) {
-        setActiveTabId(tabId);
-      }
-      return next;
-    });
-  }, [activeTabId]);
+  const executeCloseOtherTabs = useCallback(
+    (tabId: string) => {
+      const closedIds = tabs.filter((t) => t.id !== tabId && !t.pinned).map((t) => t.id);
+      setTabs((prev) => {
+        const next = prev.filter((t) => t.id === tabId || t.pinned);
+        if (!next.some((t) => t.id === activeTabId)) {
+          setActiveTabId(tabId);
+        }
+        return next;
+      });
+      setDirtyTabs((prev) => {
+        const next = { ...prev };
+        closedIds.forEach((id) => delete next[id]);
+        return next;
+      });
+    },
+    [tabs, activeTabId]
+  );
 
-  const closeUnpinnedTabs = useCallback(() => {
+  const closeOtherTabs = useCallback(
+    (tabId: string) => {
+      const dirtyVictims = tabs.filter((t) => t.id !== tabId && !t.pinned && dirtyTabs[t.id]);
+      if (dirtyVictims.length > 0) {
+        setPendingTabClose({
+          kind: 'others',
+          targetTabId: tabId,
+          dirtyTabIds: dirtyVictims.map((t) => t.id),
+          dirtyTitles: dirtyVictims.map((t) => t.title),
+        });
+        return;
+      }
+      executeCloseOtherTabs(tabId);
+    },
+    [tabs, dirtyTabs, executeCloseOtherTabs]
+  );
+
+  const executeCloseUnpinnedTabs = useCallback(() => {
+    const kept = tabs.filter((t) => t.pinned);
+    const safeIds = new Set((kept.length > 0 ? kept : [tabs[0]]).map((t) => t.id));
     setTabs((prev) => {
       const next = prev.filter((t) => t.pinned);
       const safe = next.length > 0 ? next : [prev[0]];
@@ -236,7 +348,40 @@ function AppShell() {
       }
       return safe;
     });
-  }, [activeTabId]);
+    setDirtyTabs((prev) => {
+      const next = { ...prev };
+      Object.keys(next).forEach((id) => {
+        if (!safeIds.has(id)) delete next[id];
+      });
+      return next;
+    });
+  }, [tabs, activeTabId]);
+
+  const closeUnpinnedTabs = useCallback(() => {
+    const kept = tabs.filter((t) => t.pinned);
+    const safeIds = new Set((kept.length > 0 ? kept : [tabs[0]]).map((t) => t.id));
+    const dirtyVictims = tabs.filter((t) => !safeIds.has(t.id) && dirtyTabs[t.id]);
+    if (dirtyVictims.length > 0) {
+      setPendingTabClose({
+        kind: 'unpinned',
+        dirtyTabIds: dirtyVictims.map((t) => t.id),
+        dirtyTitles: dirtyVictims.map((t) => t.title),
+      });
+      return;
+    }
+    executeCloseUnpinnedTabs();
+  }, [tabs, dirtyTabs, executeCloseUnpinnedTabs]);
+
+  useEffect(() => {
+    const hasAnyDirty = Object.values(dirtyTabs).some(Boolean);
+    if (!hasAnyDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [dirtyTabs]);
 
   // Enforce RBAC permissions across open tabs on role/permission switch
   useEffect(() => {
@@ -323,7 +468,7 @@ function AppShell() {
     );
   }
 
-  if (error || !snapshot || !currentUser) {
+  if (error || !snapshot) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6 dark:bg-slate-950">
         <div className="max-w-md rounded-xl border border-rose-200 bg-white p-6 text-center dark:border-rose-900/50 dark:bg-slate-900 space-y-4">
@@ -345,11 +490,11 @@ function AppShell() {
             </button>
             <button
               type="button"
-              onClick={() => setShowServerConfigModal(true)}
+              onClick={() => openServerConfigWithTab('database')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             >
               <Server className="h-3.5 w-3.5 text-emerald-600" />
-              <span>تغيير عنوان الخادم وإعدادات الاتصال</span>
+              <span>التحكم في سيرفر قاعدة البيانات والاتصال</span>
             </button>
           </div>
         </div>
@@ -357,6 +502,7 @@ function AppShell() {
         <ServerConfigModal
           open={showServerConfigModal}
           initialTab={serverConfigTab}
+          loginMode={true}
           onClose={() => setShowServerConfigModal(false)}
           serverUrl={serverUrl}
           onChangeServerUrl={setServerUrl}
@@ -375,32 +521,39 @@ function AppShell() {
 
   // Startup / Locked Auth Gate: blocks workspace until verified PIN login when required
   const mustShowLockGate = Boolean(
-    snapshot.locked || (snapshot.settings.requireLoginOnStart && !isAuthenticated)
+    snapshot.locked || (snapshot.settings.requireLoginOnStart && !isAuthenticated) || !currentUser
   );
 
   if (mustShowLockGate) {
     return (
-      <div className="min-h-screen bg-slate-100 dark:bg-slate-950">
+      <div className="min-h-screen bg-slate-100 dark:bg-[#0b1120]">
         <LoginModal
           open={true}
           lockedMode={true}
           onClose={() => {}}
           staff={snapshot.staff}
-          currentUserId={currentUser.id}
+          currentUserId={currentUser?.id || snapshot.staff[0]?.id || ''}
           settings={snapshot.settings}
           license={snapshot.license}
           serverUrl={serverUrl}
+          darkMode={darkMode}
+          onToggleDark={() => setDarkMode((d) => !d)}
+          appTheme={appTheme}
+          fontScale={fontScale}
+          onSelectTheme={setAppTheme}
+          onChangeFontScale={setFontScale}
           onLoginSubmit={loginWithPin}
           onSuccessLogin={() => {
             setLoginLockedMode(false);
             setShowLoginModal(false);
           }}
-          onOpenServerConfig={(tab) => openServerConfigWithTab(tab || 'server')}
+          onOpenServerConfig={(tab) => openServerConfigWithTab(tab || 'database')}
         />
 
         <ServerConfigModal
           open={showServerConfigModal}
           initialTab={serverConfigTab}
+          loginMode={true}
           onClose={() => setShowServerConfigModal(false)}
           serverUrl={serverUrl}
           onChangeServerUrl={setServerUrl}
@@ -457,13 +610,15 @@ function AppShell() {
   const lowStockTotal = snapshot.dashboard.lowStockCount + snapshot.dashboard.outOfStockCount;
 
   return (
-    <div className="app-desktop-shell print-shell-reset flex h-[100dvh] flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="app-desktop-shell print-shell-reset flex h-[100dvh] flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#0b1120] dark:text-slate-100">
       {/* Quick System Division Menu Bar (ملف - تكويد - عمليات - تقارير - إعدادات - مساعدة) */}
       <SystemQuickMenuBar
         currentUser={currentUser}
         rolePermissions={snapshot.rolePermissions}
         sidebarVisible={sidebarVisible}
         darkMode={darkMode}
+        appTheme={appTheme}
+        onSelectTheme={setAppTheme}
         onOpenTab={openOrFocusTab}
         onOpenInventoryModal={(modal) => {
           openOrFocusTab('inventory');
@@ -500,6 +655,7 @@ function AppShell() {
           setHelpModalTab(tab);
           setShowHelpModal(true);
         }}
+        onOpenSetupWizard={openSetupWizard}
       />
 
       {/* Top Quick Toolbar */}
@@ -517,6 +673,8 @@ function AppShell() {
             storeName={snapshot.settings.storeName}
             sidebarVisible={sidebarVisible}
             darkMode={darkMode}
+            appTheme={appTheme}
+            fontScale={fontScale}
             currentUser={currentUser}
             rolePermissions={snapshot.rolePermissions}
             notifications={notifications}
@@ -524,6 +682,12 @@ function AppShell() {
             unreadCount={unreadNotificationCount}
             onToggleSidebar={() => setSidebarVisible((v) => !v)}
             onToggleDark={() => setDarkMode((d) => !d)}
+            onSelectTheme={setAppTheme}
+            onChangeFontScale={setFontScale}
+            onOpenAppearanceSettings={() => {
+              openOrFocusTab('settings_data');
+              setSettingsTabReq({ tab: 'appearance', seq: Date.now() });
+            }}
             onOpenTab={openOrFocusTab}
             onOpenUserSwitch={handleOpenUserSwitch}
             onOpenServerConfig={() => setShowServerConfigModal(true)}
@@ -564,6 +728,7 @@ function AppShell() {
           <TabStrip
             tabs={tabs}
             activeTabId={activeTabObj.id}
+            dirtyTabs={dirtyTabs}
             currentUser={currentUser}
             rolePermissions={snapshot.rolePermissions}
             onActivateTab={setActiveTabId}
@@ -622,9 +787,53 @@ function AppShell() {
                 </div>
               )}
 
+              {snapshot.settings.setupCompleted === false && (
+                <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
+                  <div className="flex items-center gap-2.5">
+                    <Sparkles className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <div>
+                      <span className="font-bold">نسخة قاعدة بيانات فارغة لم يُستكمل إعدادها بعد: </span>
+                      <span>اضغط لبدء معالج إعداد المنشأة والنشاط والرصيد الافتتاحي للخزينة.</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={currentUser.role !== 'owner'}
+                    onClick={() => openSetupWizard('new_instance_setup')}
+                    className="rounded-lg bg-emerald-600 px-4 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    بدء معالج إعداد النظام
+                  </button>
+                </div>
+              )}
+
               {liveToast && (
-                <div className="no-print mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
-                  {liveToast}
+                <div
+                  role={liveToast.variant === 'error' ? 'alert' : 'status'}
+                  className={`no-print fixed top-16 left-1/2 -translate-x-1/2 z-[75] flex max-w-lg items-center gap-3 rounded-xl border px-4 py-3 text-xs font-bold shadow-2xl transition-all ${
+                    liveToast.variant === 'error'
+                      ? 'border-rose-300 bg-rose-600 text-white dark:border-rose-700 dark:bg-rose-700'
+                      : liveToast.variant === 'info'
+                        ? 'border-sky-300 bg-sky-600 text-white dark:border-sky-700 dark:bg-sky-700'
+                        : 'border-emerald-300 bg-emerald-600 text-white dark:border-emerald-700 dark:bg-emerald-700'
+                  }`}
+                >
+                  {liveToast.variant === 'error' ? (
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                  ) : liveToast.variant === 'info' ? (
+                    <Info className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  )}
+                  <span className="leading-snug">{liveToast.message}</span>
+                  <button
+                    type="button"
+                    onClick={dismissToast}
+                    className="rounded-md p-1 hover:bg-white/20 shrink-0"
+                    aria-label="إغلاق الإشعار"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               )}
 
@@ -663,6 +872,7 @@ function AppShell() {
                       <PosView
                         products={snapshot.products}
                         customers={snapshot.customers}
+                        suppliers={snapshot.suppliers}
                         treasuries={snapshot.treasuries}
                         promotions={snapshot.promotions || []}
                         activeActivity={activeActivity}
@@ -670,7 +880,14 @@ function AppShell() {
                         paymentConfig={snapshot.paymentConfig}
                         currentUser={currentUser}
                         apiFetch={apiFetch}
-                        onCheckoutSuccess={() => {
+                        onCheckoutSuccess={(inv) => {
+                          showToast(`تم اعتماد الفاتورة ${inv.invoiceNumber} بنجاح وتفريغ السلة`);
+                          refreshBootstrap();
+                        }}
+                        onNotifyError={(msg) => showToast(msg, 'error')}
+                        onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)}
+                        onEntityCreated={(msg) => {
+                          showToast(msg);
                           refreshBootstrap();
                         }}
                         onOpenShiftClosing={() => setShowShiftModal(true)}
@@ -681,6 +898,8 @@ function AppShell() {
                       <DesktopSalesInvoiceView
                         products={snapshot.products}
                         customers={snapshot.customers}
+                        suppliers={snapshot.suppliers}
+                        invoices={snapshot.invoices}
                         treasuries={snapshot.treasuries}
                         promotions={snapshot.promotions || []}
                         quotations={snapshot.quotations || []}
@@ -689,9 +908,20 @@ function AppShell() {
                         settings={snapshot.settings}
                         paymentConfig={snapshot.paymentConfig}
                         currentUser={currentUser}
+                        canViewCosts={Boolean(userPerms.view_profits_costs)}
                         apiFetch={apiFetch}
-                        onCheckoutSuccess={(inv) => {
-                          showToast(`تم اعتماد الفاتورة ${inv.invoiceNumber} بنجاح`);
+                        onCheckoutSuccess={(inv, isEdit) => {
+                          showToast(
+                            isEdit
+                              ? `تم تعديل وحفظ الفاتورة ${inv.invoiceNumber} بنجاح`
+                              : `تم اعتماد الفاتورة ${inv.invoiceNumber} بنجاح وتفريغ المحرر`
+                          );
+                          refreshBootstrap();
+                        }}
+                        onNotifyError={(msg) => showToast(msg, 'error')}
+                        onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)}
+                        onEntityCreated={(msg) => {
+                          showToast(msg);
                           refreshBootstrap();
                         }}
                         onQuotationMutated={(msg) => {
@@ -709,16 +939,21 @@ function AppShell() {
                         priceHistory={snapshot.priceHistory}
                         movements={snapshot.movements}
                         suppliers={snapshot.suppliers}
+                        activities={snapshot.activities}
                         activeActivity={activeActivity}
                         settings={snapshot.settings}
                         currentUser={currentUser}
                         canEditStockAndPrices={Boolean(userPerms.edit_prices_stock)}
+                        canManageDataXlsx={Boolean(userPerms.manage_data_xlsx)}
                         canViewCosts={Boolean(userPerms.view_profits_costs)}
                         apiFetch={apiFetch}
                         requestedModal={invModalReq}
                         onOpenDataHub={
                           userPerms.manage_settings || userPerms.manage_data_xlsx
-                            ? () => openOrFocusTab('settings_data')
+                            ? () => {
+                                openOrFocusTab('settings_data');
+                                setSettingsTabReq({ tab: 'data_xlsx', seq: Date.now() });
+                              }
                             : undefined
                         }
                         onMutated={(msg) => {
@@ -737,6 +972,7 @@ function AppShell() {
                         reorderSuggestions={snapshot.reorderSuggestions || []}
                         prefillDraft={prefillPurchaseDraft}
                         onClearPrefillDraft={() => setPrefillPurchaseDraft(null)}
+                        activeActivity={activeActivity}
                         settings={snapshot.settings}
                         currentUser={currentUser}
                         canManagePurchases={Boolean(userPerms.manage_purchases)}
@@ -746,6 +982,8 @@ function AppShell() {
                           showToast(msg);
                           refreshBootstrap();
                         }}
+                        onNotifyError={(msg) => showToast(msg, 'error')}
+                        onDirtyChange={(dirty) => setTabDirty(tab.id, dirty)}
                       />
                     )}
 
@@ -842,6 +1080,7 @@ function AppShell() {
                         paymentConfig={snapshot.paymentConfig}
                         license={snapshot.license}
                         serverUrl={serverUrl}
+                        authToken={authToken}
                         products={snapshot.products}
                         allProducts={snapshot.allProducts}
                         customers={snapshot.customers}
@@ -851,6 +1090,7 @@ function AppShell() {
                         canManageSettings={Boolean(userPerms.manage_settings)}
                         canManagePayments={Boolean(userPerms.manage_payments)}
                         canManageDataXlsx={Boolean(userPerms.manage_data_xlsx)}
+                        canManageSecurity={Boolean(currentUser.role === 'owner' && userPerms.manage_security_rbac)}
                         canViewProfits={Boolean(userPerms.view_profits_costs)}
                         apiFetch={apiFetch}
                         requestedSubTab={settingsTabReq}
@@ -859,6 +1099,13 @@ function AppShell() {
                           refreshBootstrap();
                         }}
                         onOpenServerConfig={openServerConfigWithTab}
+                        onOpenSetupWizard={openSetupWizard}
+                        appTheme={appTheme}
+                        fontScale={fontScale}
+                        darkMode={darkMode}
+                        onSelectTheme={setAppTheme}
+                        onChangeFontScale={setFontScale}
+                        onToggleDark={() => setDarkMode((d) => !d)}
                       />
                     )}
 
@@ -929,6 +1176,12 @@ function AppShell() {
         settings={snapshot.settings}
         license={snapshot.license}
         serverUrl={serverUrl}
+        darkMode={darkMode}
+        onToggleDark={() => setDarkMode((d) => !d)}
+        appTheme={appTheme}
+        fontScale={fontScale}
+        onSelectTheme={setAppTheme}
+        onChangeFontScale={setFontScale}
         onLoginSubmit={loginWithPin}
         onSuccessLogin={() => {
           setLoginLockedMode(false);
@@ -941,6 +1194,7 @@ function AppShell() {
       <ServerConfigModal
         open={showServerConfigModal}
         initialTab={serverConfigTab}
+        authToken={authToken}
         onClose={() => setShowServerConfigModal(false)}
         serverUrl={serverUrl}
         onChangeServerUrl={setServerUrl}
@@ -948,10 +1202,24 @@ function AppShell() {
         license={snapshot.license}
         canManageSecurity={Boolean(isAuthenticated && userPerms.manage_security_rbac)}
         apiFetch={apiFetch}
+        onOpenSetupWizard={openSetupWizard}
         onSaved={(msg) => {
           showToast(msg);
           refreshBootstrap();
         }}
+      />
+
+      {/* Empty Database Wipe & New System Setup Wizard Modal */}
+      <SystemSetupWizardModal
+        open={showSetupWizardModal}
+        initialMode={setupWizardMode}
+        onClose={() => setShowSetupWizardModal(false)}
+        settings={snapshot.settings}
+        activities={snapshot.activities}
+        currentUserName={currentUser.name}
+        canManageSecurity={Boolean(isAuthenticated && currentUser.role === 'owner' && userPerms.manage_security_rbac)}
+        apiFetch={apiFetch}
+        onCompleted={handleSetupCompleted}
       />
 
       {/* Shift Closing (Z-Report) Modal */}
@@ -1012,6 +1280,62 @@ function AppShell() {
         onClose={() => setActiveDigest(null)}
         onNavigateTab={(viewId) => openOrFocusTab(viewId)}
       />
+
+      {/* Unsaved Tab Close Confirmation Modal */}
+      {pendingTabClose && (
+        <div className="no-print fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/65 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+                <AlertTriangle className="h-5 w-5 shrink-0" />
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  تأكيد إغلاق تبويب به تعديلات غير محفوظة
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingTabClose(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              التبويب ({pendingTabClose.dirtyTitles.join('، ')}) يحتوي على بيانات أو تعديلات لم يتم حفظها بعد. هل تريد تجاهل التعديلات وإغلاق التبويب؟
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const firstDirty = pendingTabClose.dirtyTabIds[0];
+                  setPendingTabClose(null);
+                  if (firstDirty) setActiveTabId(firstDirty);
+                }}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                البقاء في التبويب
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const req = pendingTabClose;
+                  setPendingTabClose(null);
+                  if (req.kind === 'single' && req.targetTabId) {
+                    executeCloseTab(req.targetTabId);
+                  } else if (req.kind === 'others' && req.targetTabId) {
+                    executeCloseOtherTabs(req.targetTabId);
+                  } else if (req.kind === 'unpinned') {
+                    executeCloseUnpinnedTabs();
+                  }
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
+              >
+                تجاهل التعديلات وإغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

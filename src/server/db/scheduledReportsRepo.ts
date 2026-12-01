@@ -90,10 +90,9 @@ export class ScheduledReportsRepository {
 
   constructor(db: Database.Database) {
     this.db = db;
-    this.seedDefaultScheduleIfEmpty();
   }
 
-  private seedDefaultScheduleIfEmpty(): void {
+  public ensureDefaultScheduleIfEmpty(): void {
     const countRow = this.db
       .prepare('SELECT COUNT(*) AS cnt FROM scheduled_report_configs')
       .get() as { cnt: number };

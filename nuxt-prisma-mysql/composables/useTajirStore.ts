@@ -19,6 +19,16 @@ export function normalizeServerUrl(url: string): string {
   return cleaned;
 }
 
+export type ToastVariant = 'success' | 'error' | 'info';
+
+export interface LiveToastState {
+  id: number;
+  message: string;
+  variant: ToastVariant;
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
 export function useTajirStore() {
   const serverUrl = useState<string>('tajir_server_url', () => '');
   const authToken = useState<string>('tajir_auth_token', () => '');
@@ -26,12 +36,33 @@ export function useTajirStore() {
   const currentUserId = useState<string>('tajir_actor_id', () => 'usr-owner');
   const loading = useState<boolean>('tajir_loading', () => false);
   const errorMsg = useState<string | null>('tajir_error', () => null);
+  const liveToast = useState<LiveToastState | null>('tajir_live_toast', () => null);
+
+  function dismissToast() {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    liveToast.value = null;
+  }
+
+  function showToast(message: string, variant: ToastVariant = 'info') {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    liveToast.value = { id, message, variant };
+    const duration = variant === 'error' ? 5200 : 4000;
+    toastTimer = setTimeout(() => {
+      if (liveToast.value?.id === id) {
+        liveToast.value = null;
+      }
+      toastTimer = null;
+    }, duration);
+  }
 
   if (import.meta.client) {
-    const savedToken = sessionStorage.getItem('tajirpro_nuxt_token');
-    if (savedToken && !authToken.value) {
-      authToken.value = savedToken;
-    }
     const savedServer = localStorage.getItem('tajirpro_nuxt_server');
     if (savedServer && !serverUrl.value) {
       const normalized = normalizeServerUrl(savedServer);
@@ -68,10 +99,6 @@ export function useTajirStore() {
 
   function setAuthToken(token: string) {
     authToken.value = token;
-    if (import.meta.client) {
-      if (token) sessionStorage.setItem('tajirpro_nuxt_token', token);
-      else sessionStorage.removeItem('tajirpro_nuxt_token');
-    }
   }
 
   async function apiFetch<T = any>(path: string, options: any = {}): Promise<T> {
@@ -79,13 +106,16 @@ export function useTajirStore() {
     const url = base ? `${base}${path}` : path;
     const headers: Record<string, string> = {
       ...(options.headers || {}),
-      'x-actor-user-id': currentUserId.value,
     };
+    if (!authToken.value && currentUserId.value) {
+      headers['x-actor-user-id'] = currentUserId.value;
+    }
     if (authToken.value) {
       headers.Authorization = `Bearer ${authToken.value}`;
     }
     return await $fetch<T>(url, {
       ...options,
+      credentials: 'include',
       headers,
     });
   }
@@ -135,6 +165,9 @@ export function useTajirStore() {
     currentPermissions,
     loading,
     errorMsg,
+    liveToast,
+    showToast,
+    dismissToast,
     setServerUrl,
     setAuthToken,
     apiFetch,

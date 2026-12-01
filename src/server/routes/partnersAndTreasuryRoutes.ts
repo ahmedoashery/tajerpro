@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type express from 'express';
 import type { StoreDatabase } from '../db/storeDatabase.ts';
 import type { RealtimeHub } from '../realtime/wsHub.ts';
@@ -16,7 +17,7 @@ export function registerPartnersAndTreasuryRoutes(
   // Customers & Debt Collection + Statements
   app.post('/api/customers', (req, res) => {
     try {
-      if (!auth.checkActorPerm(req, res, 'manage_partners')) return;
+      if (!auth.checkAnyActorPerm(req, res, ['manage_partners', 'pos_sell'])) return;
       const customer = storeDb.addCustomer(req.body);
       wsHub.broadcast({ type: 'state:refresh', reason: 'تمت إضافة عميل جديد' });
       res.status(201).json({ customer });
@@ -84,7 +85,7 @@ export function registerPartnersAndTreasuryRoutes(
   // Suppliers & Statements
   app.post('/api/suppliers', (req, res) => {
     try {
-      if (!auth.checkActorPerm(req, res, 'manage_partners')) return;
+      if (!auth.checkAnyActorPerm(req, res, ['manage_partners', 'manage_purchases'])) return;
       const supplier = storeDb.addSupplier(req.body);
       wsHub.broadcast({ type: 'state:refresh', reason: 'تمت إضافة مورد جديد' });
       res.status(201).json({ supplier });
@@ -307,7 +308,7 @@ export function registerPartnersAndTreasuryRoutes(
       card: 'PMB',
     };
     const generatedRef =
-      reference || `${prefixMap[provider] || 'PAY'}-${Math.floor(1000000 + Math.random() * 8999999)}`;
+      reference || `${prefixMap[provider] || 'PAY'}-${crypto.randomInt(1000000, 9999999)}`;
 
     res.json({
       verified: true,

@@ -7,9 +7,11 @@ import {
   CloudOff,
   CreditCard,
   Eye,
+  Layers,
   Maximize2,
   Minimize2,
   Minus,
+  PackagePlus,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -20,12 +22,15 @@ import {
   Sparkles,
   Trash2,
   UserCheck,
+  UserPlus,
   Wallet,
+  X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePrint } from '../context/PrintContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
+import { useSectionPrefs } from '../hooks/useSectionPrefs';
 import { PRICE_TIER_LABELS, resolveTierUnitPrice } from '../shared/pricingUtils';
 import { buildPromotionItemsFromCart, findBestPromotion } from '../shared/promotionEngine';
 import type {
@@ -40,6 +45,7 @@ import type {
   StoreActivityProfile,
   StorePromotion,
   StoreSettings,
+  Supplier,
   TreasuryAccount,
   TreasuryType,
 } from '../shared/types';
@@ -47,10 +53,16 @@ import {
   formatDateTimeAr,
   formatEGP,
   formatNum,
-  TREASURY_TYPE_LABELS,
+  PAYMENT_METHOD_LABELS,
 } from '../utils/formatters';
 import { matchScaleBarcode } from '../utils/scaleBarcode';
 import { CameraBarcodeModal } from './CameraBarcodeModal';
+import {
+  QuickAddCustomerModal,
+  QuickAddProductModal,
+  SplitPaymentModal,
+  type SplitAllocationDraft as ModalSplitAllocationDraft,
+} from './modals/QuickEntityAndSplitModals';
 import { ManagerOverrideModal } from './pos/ManagerOverrideModal';
 import {
   loadOfflineQueue,
@@ -58,11 +70,14 @@ import {
   saveOfflineQueue,
 } from './pos/OfflineQueueModal';
 import { CustomerQuickProfileModal, PosReceiptModal } from './pos/PosReceiptModal';
+import { type ContextMenuItem, RowContextMenu, type RowContextMenuState } from './ui/RowContextMenu';
 import { SearchableSelect } from './ui/SearchableSelect';
+import { ViewCustomizerBar } from './ui/ViewCustomizerBar';
 
 interface PosViewProps {
   products: Product[];
   customers: Customer[];
+  suppliers?: Supplier[];
   treasuries: TreasuryAccount[];
   promotions?: StorePromotion[];
   activeActivity: StoreActivityProfile;
@@ -71,6 +86,9 @@ interface PosViewProps {
   currentUser: StaffUser;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
   onCheckoutSuccess: (invoice: Invoice) => void;
+  onNotifyError?: (msg: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onEntityCreated?: (msg: string) => void;
   onOpenShiftClosing?: () => void;
 }
 
@@ -80,20 +98,6 @@ const METHOD_TO_TREASURY_TYPE: Record<string, TreasuryType> = {
   vodafone_cash: 'wallet',
   card: 'bank_pos',
 };
-
-const TREASURY_TYPE_TO_METHOD: Record<TreasuryType, Exclude<PaymentMethod, 'split' | 'credit'>> = {
-  cash_drawer: 'cash',
-  instapay: 'instapay',
-  wallet: 'vodafone_cash',
-  bank_pos: 'card',
-};
-
-interface SplitRowDraft {
-  rowId: string;
-  treasuryId: string;
-  amount: string;
-  referenceCode: string;
-}
 
 interface CartLine {
   product: Product;
@@ -130,9 +134,17 @@ function loadParkedOrders(): ParkedOrder[] {
   }
 }
 
+const POS_SECTIONS = [
+  { id: 'shortcuts_bar', label: 'شريط الاختصارات السريعة', defaultVisible: true },
+  { id: 'quick_tiles', label: 'أزرار الإضافة السريعة', defaultVisible: true },
+  { id: 'category_pills', label: 'شريط التصنيفات', defaultVisible: true },
+  { id: 'pricing_bar', label: 'شريط شرائح التسعير', defaultVisible: true },
+];
+
 export function PosView({
-  products,
-  customers,
+  products: propProducts,
+  customers: propCustomers,
+  suppliers = [],
   treasuries,
   promotions = [],
   activeActivity,
@@ -141,9 +153,39 @@ export function PosView({
   currentUser,
   apiFetch,
   onCheckoutSuccess,
+  onNotifyError,
+  onDirtyChange,
+  onEntityCreated,
   onOpenShiftClosing,
 }: PosViewProps) {
   const { printDocument, openPrintPreview } = usePrint();
+  const { isVisible, toggleSection, showAll, resetSections } = useSectionPrefs('pos', POS_SECTIONS);
+  const catalogScrollRef = useRef<HTMLDivElement>(null);
+  const errBannerRef = useRef<HTMLDivElement>(null);
+
+  const [localCreatedCustomers, setLocalCreatedCustomers] = useState<Customer[]>([]);
+  const [localCreatedProducts, setLocalCreatedProducts] = useState<Product[]>([]);
+  const [quickAddCustomerOpen, setQuickAddCustomerOpen] = useState(false);
+  const [quickAddProductOpen, setQuickAddProductOpen] = useState(false);
+  const [splitModalOpen, setSplitModalOpen] = useState(false);
+  const [cartContextMenu, setCartContextMenu] = useState<RowContextMenuState<CartLine> | null>(null);
+
+  const customers = useMemo(() => {
+    const map = new Map(propCustomers.map((c) => [c.id, c]));
+    for (const c of localCreatedCustomers) {
+      if (!map.has(c.id)) map.set(c.id, c);
+    }
+    return Array.from(map.values());
+  }, [propCustomers, localCreatedCustomers]);
+
+  const products = useMemo(() => {
+    const map = new Map(propProducts.map((p) => [p.id, p]));
+    for (const p of localCreatedProducts) {
+      if (!map.has(p.id)) map.set(p.id, p);
+    }
+    return Array.from(map.values());
+  }, [propProducts, localCreatedProducts]);
+
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 200);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -154,7 +196,7 @@ export function PosView({
   const [customerId, setCustomerId] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [selectedTreasuryId, setSelectedTreasuryId] = useState<string>('');
-  const [splitRows, setSplitRows] = useState<SplitRowDraft[]>([]);
+  const [splitAllocations, setSplitAllocations] = useState<ModalSplitAllocationDraft[]>([]);
   const [paymentRef, setPaymentRef] = useState('');
   const [invoiceDiscount, setInvoiceDiscount] = useState<number>(0);
   const [paidAmount, setPaidAmount] = useState<string>('');
@@ -167,12 +209,32 @@ export function PosView({
   const [submitting, setSubmitting] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
+  const [confirmClearCartOpen, setConfirmClearCartOpen] = useState(false);
   const [receiptInvoice, setReceiptInvoice] = useState<Invoice | null>(null);
   const [parkedOrders, setParkedOrders] = useState<ParkedOrder[]>(loadParkedOrders);
   const [showParkedDrawer, setShowParkedDrawer] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [customerQuickOpen, setCustomerQuickOpen] = useState(false);
+
+  const onNotifyErrorRef = useRef(onNotifyError);
+  useEffect(() => {
+    onNotifyErrorRef.current = onNotifyError;
+  }, [onNotifyError]);
+
+  const showValidationError = useCallback((msg: string) => {
+    setErrMsg(msg);
+    onNotifyErrorRef.current?.(msg);
+    setTimeout(() => {
+      errBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 40);
+  }, []);
+
+  useEffect(() => {
+    if (!infoBanner) return;
+    const timer = setTimeout(() => setInfoBanner(null), 4000);
+    return () => clearTimeout(timer);
+  }, [infoBanner]);
 
   // Customer auto-discount tracking + Manager PIN discount override + Offline queue
   const [activeCustomerDiscountPct, setActiveCustomerDiscountPct] = useState<number | null>(null);
@@ -199,7 +261,10 @@ export function PosView({
   useEffect(() => {
     setRedeemPoints(false);
     setUseStoreCredit(false);
-  }, [customerId]);
+    if (!customerId && paymentMethod === 'credit') {
+      setPaymentMethod('cash');
+    }
+  }, [customerId, paymentMethod]);
 
   const matchingTreasuries = useMemo(() => {
     const tType = METHOD_TO_TREASURY_TYPE[paymentMethod];
@@ -261,7 +326,8 @@ export function PosView({
     loadMore: loadMoreProducts,
     sentinelRef: productSentinelRef,
   } = useInfiniteScroll(filteredProducts, {
-    batchSize: 12,
+    batchSize: 18,
+    rootRef: catalogScrollRef,
     resetKey: `${debouncedSearch}-${categoryFilter}`,
   });
 
@@ -282,7 +348,7 @@ export function PosView({
       setErrMsg(null);
       setInfoBanner(null);
       if (prod.stockQty <= 0 && !settings.allowNegativeStock) {
-        setErrMsg(`الصنف "${prod.name}" غير متوفر حالياً بالمخزن.`);
+        showValidationError(`الصنف "${prod.name}" غير متوفر حالياً بالمخزن.`);
         return;
       }
       const cleanAddQty = Number(Math.max(0.001, addQty).toFixed(3));
@@ -291,7 +357,7 @@ export function PosView({
         if (existing) {
           const nextQty = Number((existing.quantity + cleanAddQty).toFixed(3));
           if (nextQty > prod.stockQty && !settings.allowNegativeStock) {
-            setErrMsg(`أقصى كمية متاحة من "${prod.name}" هي ${prod.stockQty} ${prod.unit}`);
+            showValidationError(`أقصى كمية متاحة من "${prod.name}" هي ${prod.stockQty} ${prod.unit}`);
             return prev;
           }
           return prev.map((line) =>
@@ -299,7 +365,7 @@ export function PosView({
           );
         }
         if (cleanAddQty > prod.stockQty && !settings.allowNegativeStock) {
-          setErrMsg(`أقصى كمية متاحة من "${prod.name}" هي ${prod.stockQty} ${prod.unit}`);
+          showValidationError(`أقصى كمية متاحة من "${prod.name}" هي ${prod.stockQty} ${prod.unit}`);
           return prev;
         }
         return [
@@ -314,7 +380,7 @@ export function PosView({
         ];
       });
     },
-    [invoicePriceTier, settings.allowNegativeStock]
+    [invoicePriceTier, settings.allowNegativeStock, showValidationError]
   );
 
   // Sync live WebSocket product stock & catalog prices into cart items
@@ -496,10 +562,99 @@ export function PosView({
       : 0;
   const remainingToSettle = Math.max(0, Number((grandTotal - storeCreditApplied).toFixed(2)));
 
-  const cashPaidNum = paidAmount === '' ? remainingToSettle : Number(paidAmount);
+  const enteredPaidNum =
+    paymentMethod === 'credit'
+      ? 0
+      : paidAmount === ''
+        ? remainingToSettle
+        : Math.max(0, Number(paidAmount) || 0);
+
+  const splitTotalEntered = useMemo(
+    () =>
+      Number(
+        splitAllocations.reduce((s, r) => s + Math.max(0, Number(r.amount || 0)), 0).toFixed(2)
+      ),
+    [splitAllocations]
+  );
+  const splitCreditEntered = useMemo(
+    () =>
+      Number(
+        splitAllocations
+          .filter((r) => r.method === 'credit')
+          .reduce((s, r) => s + Math.max(0, Number(r.amount || 0)), 0)
+          .toFixed(2)
+      ),
+    [splitAllocations]
+  );
+  const splitPaidNonCredit = Math.max(
+    0,
+    Number((splitTotalEntered - splitCreditEntered).toFixed(2))
+  );
+  const splitRemaining = Number((remainingToSettle - splitTotalEntered).toFixed(2));
+  const splitUsesCredit = splitCreditEntered > 0.01;
+  const splitValid =
+    paymentMethod !== 'split' ||
+    remainingToSettle <= 0.001 ||
+    (splitAllocations.length > 0 &&
+      splitAllocations.every((r) => Number(r.amount || 0) > 0) &&
+      Math.abs(splitRemaining) <= 0.05 &&
+      (!splitUsesCredit || Boolean(customerId)));
+
+  const actualPaidNow =
+    paymentMethod === 'credit'
+      ? 0
+      : paymentMethod === 'split'
+        ? Math.min(remainingToSettle, splitPaidNonCredit)
+        : Math.min(remainingToSettle, enteredPaidNum);
+
+  const unpaidCreditRemainder =
+    paymentMethod === 'credit'
+      ? remainingToSettle
+      : paymentMethod === 'split'
+        ? splitCreditEntered
+        : customerId
+          ? Math.max(0, Number((remainingToSettle - enteredPaidNum).toFixed(2)))
+          : 0;
+
+  const walkInPaymentBlocked =
+    !customerId &&
+    liveCart.length > 0 &&
+    (paymentMethod === 'credit' ||
+      (paymentMethod !== 'split' &&
+        paidAmount !== '' &&
+        enteredPaidNum < remainingToSettle - 0.01) ||
+      (paymentMethod === 'split' && splitUsesCredit));
+
+  const MAX_WALKIN_CHANGE_DISCOUNT = 10;
+  const walkInShortfall =
+    !customerId &&
+    paymentMethod === 'cash' &&
+    remainingToSettle > 0.009 &&
+    paidAmount !== ''
+      ? Number((remainingToSettle - enteredPaidNum).toFixed(2))
+      : 0;
+  const canDiscountWalkInChange =
+    walkInShortfall > 0.009 && walkInShortfall <= MAX_WALKIN_CHANGE_DISCOUNT;
+  const fractionalChange =
+    !customerId && paymentMethod === 'cash' && remainingToSettle > 0.009
+      ? Number((remainingToSettle - Math.floor(remainingToSettle)).toFixed(2))
+      : 0;
+
+  const isDirty =
+    liveCart.length > 0 ||
+    Boolean(customerId) ||
+    invoiceDiscount > 0 ||
+    paidAmount !== '' ||
+    Boolean(paymentRef.trim()) ||
+    Boolean(dueDate);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
   const changeAmount =
     paymentMethod === 'cash'
-      ? Math.max(0, Number((cashPaidNum - remainingToSettle).toFixed(2)))
+      ? Math.max(0, Number((enteredPaidNum - remainingToSettle).toFixed(2)))
       : 0;
   const selectedCartCount = liveCart.filter((l) => selectedCartIds[l.product.id]).length;
 
@@ -512,7 +667,7 @@ export function PosView({
           const nextQty = Number((line.quantity + delta).toFixed(3));
           if (nextQty <= 0) return null;
           if (delta > 0 && nextQty > line.product.stockQty && !settings.allowNegativeStock) {
-            setErrMsg(`الرصيد المتاح بالمخزن هو ${line.product.stockQty} ${line.product.unit}`);
+            showValidationError(`الرصيد المتاح بالمخزن هو ${line.product.stockQty} ${line.product.unit}`);
             return line;
           }
           return { ...line, quantity: nextQty };
@@ -569,7 +724,7 @@ export function PosView({
           method: 'POST',
           body: JSON.stringify({
             provider: paymentMethod,
-            amount: remainingToSettle,
+            amount: actualPaidNow > 0 ? actualPaidNow : remainingToSettle,
             reference: paymentRef,
           }),
         }
@@ -577,81 +732,56 @@ export function PosView({
       setPaymentRef(res.referenceCode);
       setGatewayVerifiedMsg(`${res.message} (${res.referenceCode})`);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'فشل التحقق من بوابة الدفع');
+      showValidationError(err instanceof Error ? err.message : 'فشل التحقق من بوابة الدفع');
     } finally {
       setVerifyingGateway(false);
     }
   };
 
-  const splitPaidSum = useMemo(
-    () =>
-      Number(splitRows.reduce((s, r) => s + Math.max(0, Number(r.amount || 0)), 0).toFixed(2)),
-    [splitRows]
-  );
-  const splitRemaining = Number((remainingToSettle - splitPaidSum).toFixed(2));
-  const splitUsesCredit = splitRows.some(
-    (r) => r.treasuryId === '__credit__' && Number(r.amount || 0) > 0
-  );
-  const splitValid =
-    paymentMethod !== 'split' ||
-    remainingToSettle <= 0.001 ||
-    (splitRows.length > 0 &&
-      splitRows.every((r) => Number(r.amount || 0) > 0) &&
-      Math.abs(splitRemaining) <= 0.05 &&
-      (!splitUsesCredit || Boolean(customerId)));
-
-  const ensureSplitInitialized = () => {
-    if (splitRows.length > 0) return;
-    const cashT = activeTreasuries.find((t) => t.type === 'cash_drawer') || activeTreasuries[0];
-    const secondT =
-      activeTreasuries.find((t) => t.id !== cashT?.id && t.type === 'instapay') ||
-      activeTreasuries.find((t) => t.id !== cashT?.id) ||
-      cashT;
-    const half = remainingToSettle > 0 ? Number((remainingToSettle / 2).toFixed(2)) : 0;
-    const rest = remainingToSettle > 0 ? Number((remainingToSettle - half).toFixed(2)) : 0;
-    const rows: SplitRowDraft[] = [];
-    if (cashT) {
-      rows.push({
-        rowId: `sp-${Date.now()}-1`,
-        treasuryId: cashT.id,
-        amount: half > 0 ? String(half) : '',
-        referenceCode: '',
-      });
-    }
-    if (secondT) {
-      rows.push({
-        rowId: `sp-${Date.now()}-2`,
-        treasuryId: secondT.id,
-        amount: rest > 0 ? String(rest) : '',
-        referenceCode: '',
-      });
-    }
-    if (rows.length === 0) {
-      rows.push({
-        rowId: `sp-${Date.now()}-1`,
-        treasuryId: '__credit__',
-        amount: remainingToSettle > 0 ? String(remainingToSettle) : '',
-        referenceCode: '',
-      });
-    }
-    setSplitRows(rows);
+  const openSplitPaymentModal = () => {
+    setPaymentMethod('split');
+    setSplitModalOpen(true);
   };
 
-  const splitTreasuryOptions = useMemo(() => {
-    const base = activeTreasuries.map((t) => ({
-      value: t.id,
-      label: t.name,
-      sublabel: `${TREASURY_TYPE_LABELS[t.type]} · الرصيد: ${formatEGP(t.currentBalance)}`,
-    }));
-    if (customerId) {
-      base.push({
-        value: '__credit__',
-        label: 'ترحيل آجل على حساب العميل',
-        sublabel: 'يضاف لرصيد العميل الآجل (الشكك)',
-      });
-    }
-    return base;
-  }, [activeTreasuries, customerId]);
+  const handleQuickCustomerCreated = useCallback(
+    (created: Customer) => {
+      setLocalCreatedCustomers((prev) => [created, ...prev.filter((c) => c.id !== created.id)]);
+      setCustomerId(created.id);
+      const targetTier: 'retail' | 'half_wholesale' | 'wholesale' =
+        created.defaultPriceTier === 'wholesale' || created.defaultPriceTier === 'half_wholesale'
+          ? created.defaultPriceTier
+          : 'retail';
+      setInvoicePriceTier(targetTier);
+      setCart((prev) =>
+        prev.map((line) =>
+          line.priceTier === 'custom'
+            ? line
+            : {
+                ...line,
+                priceTier: targetTier,
+                unitSalePrice: resolveTierUnitPrice(line.product, targetTier),
+              }
+        )
+      );
+      const discPct = Number(created.defaultDiscountPercent || 0);
+      setActiveCustomerDiscountPct(discPct > 0 ? discPct : null);
+      setInfoBanner(`تم إضافة واختيار العميل "${created.name}" دون مسح السلة.`);
+      onEntityCreated?.(`تم إضافة العميل "${created.name}"`);
+    },
+    [onEntityCreated]
+  );
+
+  const handleQuickProductCreated = useCallback(
+    (created: Product) => {
+      setLocalCreatedProducts((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
+      if (created.stockQty > 0 || settings.allowNegativeStock) {
+        addToCart(created, 1);
+      }
+      setInfoBanner(`تم إضافة الصنف "${created.name}" وإدراجه في سلة الفاتورة.`);
+      onEntityCreated?.(`تم إضافة الصنف "${created.name}"`);
+    },
+    [addToCart, onEntityCreated, settings.allowNegativeStock]
+  );
 
   useEffect(() => {
     saveOfflineQueue(offlineQueue);
@@ -724,29 +854,52 @@ export function PosView({
       const effectiveMethod = overrideMethod || paymentMethod;
       if (liveCart.length === 0 || submitting) return;
       if (effectiveMethod === 'credit' && !customerId) {
-        setErrMsg('اختر عميلاً مسجلاً لتسجيل الفاتورة على حسابه الآجل.');
+        showValidationError('العميل النقدي السريع لا يقبل الآجل. اختر عميلاً مسجلاً أو سدد كامل المبلغ.');
         return;
       }
+
       const effectivePaid =
         overrideMethod === 'cash'
           ? remainingToSettle
-          : effectiveMethod === 'cash'
-            ? paidAmount === ''
+          : effectiveMethod === 'credit'
+            ? 0
+            : paidAmount === ''
               ? remainingToSettle
-              : Number(paidAmount)
-            : remainingToSettle;
+              : Math.max(0, Number(paidAmount));
 
       if (
-        effectiveMethod === 'cash' &&
-        paidAmount !== '' &&
+        effectiveMethod !== 'split' &&
+        effectiveMethod !== 'credit' &&
         !overrideMethod &&
-        (!Number.isFinite(effectivePaid) || effectivePaid < remainingToSettle)
+        (!Number.isFinite(effectivePaid) || effectivePaid < 0)
       ) {
-        setErrMsg('المبلغ المدفوع نقداً أقل من المطلوب سداده.');
+        showValidationError('أدخل مبلغاً مدفوعاً صحيحاً.');
         return;
       }
+
+      if (
+        !customerId &&
+        effectiveMethod !== 'split' &&
+        effectivePaid < remainingToSettle - 0.01
+      ) {
+        if (canDiscountWalkInChange) {
+          showValidationError(
+            `المدفوع أقل من قيمة الفاتورة بمقدار ${formatEGP(walkInShortfall)} — اضغط "خصم الفكة فقط" أو أكمل السداد.`
+          );
+        } else if (walkInShortfall > MAX_WALKIN_CHANGE_DISCOUNT) {
+          showValidationError(
+            `الفارق (${formatEGP(walkInShortfall)}) أكبر من الفكة المسموح خصمها (بحد أقصى ${MAX_WALKIN_CHANGE_DISCOUNT} ج.م) — اختر عميلاً مسجلاً.`
+          );
+        } else {
+          showValidationError(
+            `العميل النقدي السريع لا يقبل ترك باقي غير مدفوع (${formatEGP(remainingToSettle)}). سدد كامل المبلغ أو اختر عميلاً مسجلاً.`
+          );
+        }
+        return;
+      }
+
       if (effectiveMethod === 'split' && !splitValid) {
-        setErrMsg('يرجى التأكد من توزيع كامل المتبقي على الخزائن بدون متبقي.');
+        showValidationError('يرجى التأكد من توزيع كامل المبلغ في نافذة تقسيم الدفع.');
         return;
       }
 
@@ -766,27 +919,14 @@ export function PosView({
         return;
       }
 
-      const treasuryMap = new Map(activeTreasuries.map((t) => [t.id, t]));
       const allocationsPayload =
         effectiveMethod === 'split'
-          ? splitRows.map((r) => {
-              if (r.treasuryId === '__credit__') {
-                return {
-                  treasuryId: null,
-                  method: 'credit' as const,
-                  amount: Number(Number(r.amount).toFixed(2)),
-                  referenceCode: r.referenceCode.trim(),
-                };
-              }
-              const t = treasuryMap.get(r.treasuryId);
-              const method = t ? TREASURY_TYPE_TO_METHOD[t.type] : 'cash';
-              return {
-                treasuryId: t?.id || null,
-                method,
-                amount: Number(Number(r.amount).toFixed(2)),
-                referenceCode: r.referenceCode.trim(),
-              };
-            })
+          ? splitAllocations.map((r) => ({
+              treasuryId: r.method === 'credit' ? null : r.treasuryId || null,
+              method: r.method,
+              amount: Number(Number(r.amount || 0).toFixed(2)),
+              referenceCode: r.referenceCode.trim(),
+            }))
           : undefined;
 
       const defaultCashT =
@@ -816,8 +956,18 @@ export function PosView({
         applyPromotion,
         redeemLoyaltyPoints: pointsToRedeem,
         useStoreCredit,
-        dueDate: effectiveMethod === 'credit' || splitUsesCredit ? dueDate || null : null,
-        paidAmount: effectiveMethod === 'cash' ? effectivePaid : remainingToSettle,
+        dueDate:
+          effectiveMethod === 'credit' ||
+          splitUsesCredit ||
+          (customerId && effectivePaid < remainingToSettle - 0.01)
+            ? dueDate || null
+            : null,
+        paidAmount:
+          effectiveMethod === 'split'
+            ? splitPaidNonCredit
+            : effectiveMethod === 'credit'
+              ? 0
+              : effectivePaid,
         cashierName: currentUser.name,
         terminalName: 'كاشير المتصفح الرئيسي',
         notes: overrideApproval
@@ -828,6 +978,8 @@ export function PosView({
       const resetCartAfterSave = () => {
         setCart([]);
         setSelectedCartIds({});
+        setCustomerId('');
+        setPaymentMethod('cash');
         setInvoiceDiscount(0);
         setActiveCustomerDiscountPct(null);
         setOverrideApproval(null);
@@ -836,7 +988,7 @@ export function PosView({
         setDueDate('');
         setRedeemPoints(false);
         setUseStoreCredit(false);
-        setSplitRows([]);
+        setSplitAllocations([]);
         setGatewayVerifiedMsg(null);
       };
 
@@ -904,7 +1056,7 @@ export function PosView({
             'تعذر الوصول إلى الخادم — تم تأمين الفاتورة محلياً في طابور عدم الاتصال لحين استقرار الشبكة.'
           );
         } else {
-          setErrMsg(message);
+          showValidationError(message);
         }
       } finally {
         setSubmitting(false);
@@ -920,13 +1072,14 @@ export function PosView({
       grandTotal,
       paidAmount,
       splitValid,
+      splitPaidNonCredit,
       currentUser.role,
       currentUser.name,
       clampedManualDiscount,
       afterPromo,
       overrideApproval,
       activeTreasuries,
-      splitRows,
+      splitAllocations,
       selectedTreasuryId,
       apiFetch,
       paymentRef,
@@ -939,6 +1092,9 @@ export function PosView({
       settings,
       printDocument,
       activeActivity.nameAr,
+      showValidationError,
+      canDiscountWalkInChange,
+      walkInShortfall,
     ]
   );
 
@@ -1059,23 +1215,34 @@ export function PosView({
           : 'space-y-3'
       }
     >
-      {/* Top Bar Controls (Shortcuts + Focus POS toggle) */}
+      {/* Top Bar Controls (Shortcuts + View Customizer + Focus POS toggle) */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-3 text-slate-500 dark:text-slate-400">
-          <span className="font-semibold text-slate-700 dark:text-slate-200">اختصارات الكاشير السريعة:</span>
-          <span className="font-mono-num">F8 تعليق</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono-num">F9 بيع كاش فوري</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono-num">F10 اعتماد الدفع</span>
-          {focusMode && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-num text-emerald-600 dark:text-emerald-400">Esc للخروج من وضع التركيز</span>
-            </>
-          )}
-        </div>
+        {isVisible('shortcuts_bar') ? (
+          <div className="flex flex-wrap items-center gap-3 text-slate-500 dark:text-slate-400">
+            <span className="font-semibold text-slate-700 dark:text-slate-200">اختصارات الكاشير السريعة:</span>
+            <span className="font-mono-num">F8 تعليق</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-num">F9 بيع كاش فوري</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-num">F10 اعتماد الدفع</span>
+            {focusMode && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-num text-emerald-600 dark:text-emerald-400">Esc للخروج من وضع التركيز</span>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="font-semibold text-slate-700 dark:text-slate-200">نقطة البيع السريعة (POS)</div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
+          <ViewCustomizerBar
+            sections={POS_SECTIONS}
+            isVisible={isVisible}
+            onToggle={toggleSection}
+            onShowAll={showAll}
+            onReset={resetSections}
+          />
           {(!isOnline || offlineQueue.length > 0) && (
             <button
               type="button"
@@ -1135,8 +1302,8 @@ export function PosView({
         {/* Right Column (RTL first): Product Search, Quick Tiles & Grid */}
         <div className={`lg:col-span-7 space-y-4 ${mobilePane === 'catalog' ? 'block' : 'hidden lg:block'}`}>
           <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 space-y-3">
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[200px]">
                 <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
@@ -1144,9 +1311,18 @@ export function PosView({
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={handleBarcodeEnter}
                   placeholder="امسح الباركود أو باركود الميزان (20/21/22) أو ابحث بالاسم (Enter للإضافة)..."
-                  className="w-full min-h-[44px] rounded-lg border border-slate-200 bg-slate-50 py-2.5 pr-10 pl-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  className="w-full min-h-[44px] rounded-lg border border-slate-200 bg-slate-50 py-2.5 pr-10 pl-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
+              <button
+                type="button"
+                onClick={() => setQuickAddProductOpen(true)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 whitespace-nowrap"
+                title="إضافة صنف جديد للكتالوج أثناء البيع"
+              >
+                <PackagePlus className="h-4 w-4" />
+                <span>+ صنف جديد</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setCameraOpen(true)}
@@ -1165,7 +1341,7 @@ export function PosView({
             )}
 
             {/* Quick Tiles Row */}
-            {quickTiles.length > 0 && (
+            {isVisible('quick_tiles') && quickTiles.length > 0 && (
               <div className="space-y-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                   إضافة سريعة بنقرة واحدة:
@@ -1188,103 +1364,110 @@ export function PosView({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategoryFilter(cat)}
-                  className={`rounded-lg px-3 py-1.5 min-h-[36px] text-xs font-medium transition-colors whitespace-nowrap ${
-                    categoryFilter === cat
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  {cat === 'all' ? 'كل التصنيفات' : cat}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {visibleProducts.map((prod) => {
-              const out = prod.stockQty <= 0;
-              const blockedOut = out && !settings.allowNegativeStock;
-              const low = prod.stockQty > 0 && prod.stockQty <= prod.minStockAlert;
-              const displayPrice = resolveTierUnitPrice(prod, invoicePriceTier);
-              return (
-                <button
-                  key={prod.id}
-                  type="button"
-                  disabled={blockedOut}
-                  onClick={() => addToCart(prod)}
-                  className={`flex flex-col justify-between rounded-xl border p-3.5 text-right transition-colors ${
-                    blockedOut
-                      ? 'cursor-not-allowed border-slate-200 bg-slate-100/70 opacity-60 dark:border-slate-800 dark:bg-slate-900/40'
-                      : out
-                        ? 'border-amber-300 bg-amber-50/40 hover:border-emerald-600 dark:border-amber-800/70 dark:bg-amber-950/20'
-                        : 'border-slate-200 bg-white hover:border-emerald-600 hover:bg-emerald-50/30 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-emerald-500'
-                  }`}
-                >
-                  <div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {prod.category} {prod.attributeValue ? `· ${prod.attributeValue}` : ''}
-                    </div>
-                    <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-white line-clamp-2">
-                      {prod.name}
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex items-end justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                    <div>
-                      <div className="font-mono-num text-base font-bold text-emerald-600 dark:text-emerald-400">
-                        {formatEGP(displayPrice)}
-                      </div>
-                      {invoicePriceTier !== 'retail' && (
-                        <div className="text-[10px] text-slate-500">
-                          {PRICE_TIER_LABELS[invoicePriceTier]}
-                        </div>
-                      )}
-                    </div>
-                    <div
-                      className={`font-mono-num text-xs font-medium ${
-                        out
-                          ? settings.allowNegativeStock
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                          : low
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {out
-                        ? settings.allowNegativeStock
-                          ? 'نفذ (بيع بالسالب)'
-                          : 'نفذ'
-                        : `${formatNum(prod.stockQty)} ${prod.unit}`}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
+            {isVisible('category_pills') && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategoryFilter(cat)}
+                    className={`rounded-lg px-3 py-1.5 min-h-[36px] text-xs font-medium transition-colors whitespace-nowrap ${
+                      categoryFilter === cat
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {cat === 'all' ? 'كل التصنيفات' : cat}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div
-            ref={productSentinelRef}
-            className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400"
+            ref={catalogScrollRef}
+            className="max-h-[540px] overflow-auto rounded-xl border border-slate-200 bg-slate-50/40 p-3 dark:border-slate-800 dark:bg-slate-950/30 space-y-3"
           >
-            <span className="font-mono-num">
-              معروض {visibleProductCount} من {totalProductCount} صنف
-            </span>
-            {hasMoreProducts && (
-              <button
-                type="button"
-                onClick={loadMoreProducts}
-                className="font-semibold text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
-              >
-                عرض المزيد من الأصناف...
-              </button>
-            )}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {visibleProducts.map((prod) => {
+                const out = prod.stockQty <= 0;
+                const blockedOut = out && !settings.allowNegativeStock;
+                const low = prod.stockQty > 0 && prod.stockQty <= prod.minStockAlert;
+                const displayPrice = resolveTierUnitPrice(prod, invoicePriceTier);
+                return (
+                  <button
+                    key={prod.id}
+                    type="button"
+                    disabled={blockedOut}
+                    onClick={() => addToCart(prod)}
+                    className={`flex flex-col justify-between rounded-xl border p-3.5 text-right transition-colors ${
+                      blockedOut
+                        ? 'cursor-not-allowed border-slate-200 bg-slate-100/70 opacity-60 dark:border-slate-800 dark:bg-slate-900/40'
+                        : out
+                          ? 'border-amber-300 bg-amber-50/40 hover:border-emerald-600 dark:border-amber-800/70 dark:bg-amber-950/20'
+                          : 'border-slate-200 bg-white hover:border-emerald-600 hover:bg-emerald-50/30 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-emerald-500'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {prod.category} {prod.attributeValue ? `· ${prod.attributeValue}` : ''}
+                      </div>
+                      <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-white line-clamp-2">
+                        {prod.name}
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex items-end justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <div>
+                        <div className="font-mono-num text-base font-bold text-emerald-600 dark:text-emerald-400">
+                          {formatEGP(displayPrice)}
+                        </div>
+                        {invoicePriceTier !== 'retail' && (
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {PRICE_TIER_LABELS[invoicePriceTier]}
+                          </div>
+                        )}
+                      </div>
+                      <div
+                        className={`font-mono-num text-xs font-medium ${
+                          out
+                            ? settings.allowNegativeStock
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                            : low
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {out
+                          ? settings.allowNegativeStock
+                            ? 'نفذ (بيع بالسالب)'
+                            : 'نفذ'
+                          : `${formatNum(prod.stockQty)} ${prod.unit}`}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              ref={productSentinelRef}
+              className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400"
+            >
+              <span className="font-mono-num">
+                معروض {visibleProductCount} من {totalProductCount} صنف
+              </span>
+              {hasMoreProducts && (
+                <button
+                  type="button"
+                  onClick={loadMoreProducts}
+                  className="font-semibold text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
+                >
+                  عرض المزيد من الأصناف...
+                </button>
+              )}
+            </div>
           </div>
 
           {liveCart.length > 0 && (
@@ -1349,12 +1532,7 @@ export function PosView({
               {liveCart.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setCart([]);
-                    setOverrideApproval(null);
-                    setActiveCustomerDiscountPct(null);
-                    setInvoiceDiscount(0);
-                  }}
+                  onClick={() => setConfirmClearCartOpen(true)}
                   className="text-xs font-medium text-rose-600 hover:text-rose-700 dark:text-rose-400"
                 >
                   إفراغ
@@ -1407,22 +1585,32 @@ export function PosView({
             </div>
           )}
 
-          {/* Customer Selector + Quick Profile Trigger */}
+          {/* Customer Selector + Quick Add + Quick Profile Trigger */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
                 العميل
               </label>
-              {selectedCustomer && (
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setCustomerQuickOpen(true)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                  onClick={() => setQuickAddCustomerOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 whitespace-nowrap"
                 >
-                  <Eye className="h-3 w-3" />
-                  <span>ملف العميل السريع</span>
+                  <UserPlus className="h-3 w-3" />
+                  <span>+ عميل جديد</span>
                 </button>
-              )}
+                {selectedCustomer && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomerQuickOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                  >
+                    <Eye className="h-3 w-3" />
+                    <span>ملف العميل</span>
+                  </button>
+                )}
+              </div>
             </div>
             <SearchableSelect
               value={customerId}
@@ -1487,6 +1675,7 @@ export function PosView({
           </div>
 
           {/* Multi-Tier Pricing Bar */}
+          {isVisible('pricing_bar') && (
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <span className="font-semibold text-slate-700 dark:text-slate-300">
@@ -1525,7 +1714,7 @@ export function PosView({
               </div>
             </div>
             {liveCart.length > 0 && (
-              <div className="flex items-center justify-between text-[11px] text-slate-500">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
@@ -1546,12 +1735,13 @@ export function PosView({
                     onClick={() => setSelectedCartIds({})}
                     className="text-emerald-700 hover:underline dark:text-emerald-400"
                   >
-                    إلغاء التحديد
+                    إلغاء التحديد ({selectedCartCount})
                   </button>
                 )}
               </div>
             )}
           </div>
+          )}
 
           {/* Cart Items */}
           {liveCart.length === 0 ? (
@@ -1561,7 +1751,14 @@ export function PosView({
           ) : (
             <div className="max-h-72 space-y-2.5 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
               {liveCart.map((line) => (
-                <div key={line.product.id} className="pt-2.5 first:pt-0 space-y-1.5">
+                <div
+                  key={line.product.id}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setCartContextMenu({ x: e.clientX, y: e.clientY, data: line });
+                  }}
+                  className="pt-2.5 first:pt-0 space-y-1.5 cursor-context-menu"
+                >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-start gap-2 min-w-0 flex-1">
                       <input
@@ -1656,7 +1853,7 @@ export function PosView({
                         onChange={(e) =>
                           updateLineCustomPrice(line.product.id, Number(e.target.value))
                         }
-                        className="w-20 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-left font-mono-num text-xs font-bold dark:border-slate-700 dark:bg-slate-950"
+                        className="w-20 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-left font-mono-num text-xs font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                       />
                     </div>
                   </div>
@@ -1710,7 +1907,7 @@ export function PosView({
                     setActiveCustomerDiscountPct(null);
                     setInvoiceDiscount(Math.max(0, Number(e.target.value)));
                   }}
-                  className="w-28 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-left font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+                  className="w-28 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-left font-mono-num text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
               {overrideApproval && clampedManualDiscount > afterPromo * 0.1 + 0.01 && (
@@ -1779,19 +1976,23 @@ export function PosView({
               {paymentOptions.map((opt) => {
                 const Icon = opt.icon;
                 const active = paymentMethod === opt.id;
+                const disabledCredit = opt.id === 'credit' && !customerId;
                 return (
                   <button
                     key={opt.id}
                     type="button"
+                    disabled={disabledCredit}
+                    title={disabledCredit ? 'يتطلب اختيار عميل مسجل' : undefined}
                     onClick={() => {
-                      setPaymentMethod(opt.id);
                       setGatewayVerifiedMsg(null);
                       setErrMsg(null);
                       if (opt.id === 'split') {
-                        ensureSplitInitialized();
+                        openSplitPaymentModal();
+                      } else {
+                        setPaymentMethod(opt.id);
                       }
                     }}
-                    className={`flex min-h-[40px] items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                    className={`flex min-h-[40px] items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                       active
                         ? 'border-emerald-600 bg-emerald-50 text-emerald-700 dark:border-emerald-500 dark:bg-emerald-500/10 dark:text-emerald-400'
                         : 'border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -1822,27 +2023,104 @@ export function PosView({
               </div>
             )}
 
-            {paymentMethod === 'cash' && (
+            {paymentMethod !== 'credit' && paymentMethod !== 'split' && (
               <div className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-950">
                 <div>
-                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
-                    المبلغ المدفوع من العميل
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] text-slate-500 dark:text-slate-400">
+                      المبلغ المدفوع الآن
+                    </label>
+                    {paidAmount !== '' && (
+                      <button
+                        type="button"
+                        onClick={() => setPaidAmount('')}
+                        className="text-[10px] font-bold text-emerald-600 hover:underline dark:text-emerald-400"
+                      >
+                        سداد كامل
+                      </button>
+                    )}
+                  </div>
                   <input
                     type="number"
                     min={0}
+                    step="0.01"
                     value={paidAmount}
                     placeholder={String(remainingToSettle)}
                     onChange={(e) => setPaidAmount(e.target.value)}
-                    className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-900"
+                    className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono-num text-sm font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   />
+                  {fractionalChange > 0.009 &&
+                    fractionalChange <= MAX_WALKIN_CHANGE_DISCOUNT &&
+                    paidAmount === '' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveCustomerDiscountPct(null);
+                          setInvoiceDiscount(
+                            Number((clampedManualDiscount + fractionalChange).toFixed(2))
+                          );
+                          setInfoBanner(
+                            `تم خصم الفكة (${formatEGP(fractionalChange)}) ليصبح الصافي ${formatEGP(Math.floor(remainingToSettle))}.`
+                          );
+                        }}
+                        className="mt-1 inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                      >
+                        خصم الفكة فقط (-{formatEGP(fractionalChange)})
+                      </button>
+                    )}
                 </div>
                 <div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-1">الباقي للعميل</div>
-                  <div className="font-mono-num text-lg font-bold text-slate-900 dark:text-white pt-0.5">
-                    {formatEGP(changeAmount)}
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    {unpaidCreditRemainder > 0.01 ? 'باقي الفاتورة (المرحل آجل)' : 'الباقي للعميل (فكة)'}
+                  </div>
+                  <div
+                    className={`font-mono-num text-lg font-bold pt-0.5 ${
+                      unpaidCreditRemainder > 0.01
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-slate-900 dark:text-white'
+                    }`}
+                  >
+                    {formatEGP(unpaidCreditRemainder > 0.01 ? unpaidCreditRemainder : changeAmount)}
                   </div>
                 </div>
+              </div>
+            )}
+
+            {walkInPaymentBlocked && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300">
+                <span>
+                  {canDiscountWalkInChange
+                    ? `متبقي فكة ${formatEGP(walkInShortfall)} — العميل النقدي يسمح بخصم الفكة فقط دون آجل.`
+                    : walkInShortfall > MAX_WALKIN_CHANGE_DISCOUNT
+                      ? `الفارق (${formatEGP(walkInShortfall)}) أكبر من الفكة المسموح خصمها (بحد أقصى ${MAX_WALKIN_CHANGE_DISCOUNT} ج.م) — سدد كامل المبلغ أو اختر عميلاً مسجلاً.`
+                      : `العميل النقدي السريع لا يقبل ترك باقي غير مدفوع — سدد كامل المبلغ (${formatEGP(remainingToSettle)}) أو اختر عميلاً مسجلاً.`}
+                </span>
+                {canDiscountWalkInChange && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveCustomerDiscountPct(null);
+                      setInvoiceDiscount(
+                        Number((clampedManualDiscount + walkInShortfall).toFixed(2))
+                      );
+                      setInfoBanner(
+                        `تم خصم الفكة فقط (${formatEGP(walkInShortfall)}) وتصفير الباقي.`
+                      );
+                    }}
+                    className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+                  >
+                    خصم الفكة فقط (-{formatEGP(walkInShortfall)})
+                  </button>
+                )}
+              </div>
+            )}
+
+            {customerId && paymentMethod !== 'split' && unpaidCreditRemainder > 0.01 && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 dark:border-amber-800 dark:bg-amber-950/35 dark:text-amber-300">
+                <span>
+                  المدفوع يُخصم ({formatEGP(actualPaidNow)}) والباقي يُرحّل رصيد مدين (آجل) لـ {selectedCustomer?.name}:
+                </span>
+                <span className="font-mono-num">{formatEGP(unpaidCreditRemainder)}</span>
               </div>
             )}
 
@@ -1881,7 +2159,7 @@ export function PosView({
                     value={paymentRef}
                     onChange={(e) => setPaymentRef(e.target.value)}
                     placeholder="رقم مرجع العملية / التفويض"
-                    className="flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-900"
+                    className="flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   />
                   <button
                     type="button"
@@ -1902,143 +2180,38 @@ export function PosView({
             )}
 
             {paymentMethod === 'split' && (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
-                <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-2 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-bold text-slate-900 dark:text-white">
-                    توزيع السداد على خزائن النظام ({splitRows.length})
+                    توزيع السداد ({splitAllocations.length} بند · {formatEGP(splitTotalEntered)})
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      const fallback = activeTreasuries[0]?.id || '__credit__';
-                      setSplitRows((prev) => [
-                        ...prev,
-                        {
-                          rowId: `sp-${Date.now()}-${prev.length + 1}`,
-                          treasuryId: fallback,
-                          amount: splitRemaining > 0 ? String(splitRemaining) : '',
-                          referenceCode: '',
-                        },
-                      ]);
-                    }}
-                    className="inline-flex items-center gap-1 rounded border border-emerald-600 bg-white px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 dark:bg-slate-900 dark:text-emerald-400"
+                    onClick={() => setSplitModalOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
                   >
-                    <Plus className="h-3 w-3" />
-                    <span>إضافة خزينة للدفع</span>
+                    <Wallet className="h-3.5 w-3.5" />
+                    <span>تعديل / تقسيم الدفع...</span>
                   </button>
                 </div>
-
-                <div className="space-y-2 max-h-56 overflow-y-auto">
-                  {splitRows.map((row, idx) => {
-                    const selectedTr = activeTreasuries.find((t) => t.id === row.treasuryId);
-                    const needsRef = selectedTr && selectedTr.type !== 'cash_drawer';
-                    return (
-                      <div
-                        key={row.rowId}
-                        className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-2 dark:border-slate-800 dark:bg-slate-900"
-                      >
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 min-w-0">
-                            <SearchableSelect
-                              value={row.treasuryId}
-                              onChange={(val) =>
-                                setSplitRows((prev) =>
-                                  prev.map((r) => (r.rowId === row.rowId ? { ...r, treasuryId: val } : r))
-                                )
-                              }
-                              options={splitTreasuryOptions}
-                              searchPlaceholder="اختر الخزينة أو الحساب..."
-                            />
-                          </div>
-                          {splitRows.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSplitRows((prev) => prev.filter((r) => r.rowId !== row.rowId))
-                              }
-                              className="rounded p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                              title="حذف الخزينة"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
+                {splitAllocations.length > 0 && (
+                  <div className="space-y-1 border-t border-emerald-200/70 pt-2 text-[11px] dark:border-emerald-900/40">
+                    {splitAllocations.map((al) => {
+                      const tr = activeTreasuries.find((t) => t.id === al.treasuryId);
+                      return (
+                        <div key={al.id} className="flex items-center justify-between text-slate-700 dark:text-slate-200">
+                          <span>
+                            {al.method === 'credit'
+                              ? 'ترحيل آجل على العميل'
+                              : tr?.name || PAYMENT_METHOD_LABELS[al.method]}
+                            {al.referenceCode ? ` · ${al.referenceCode}` : ''}
+                          </span>
+                          <span className="font-mono-num font-bold">{formatEGP(Number(al.amount || 0))}</span>
                         </div>
-
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            value={row.amount}
-                            onChange={(e) =>
-                              setSplitRows((prev) =>
-                                prev.map((r) => (r.rowId === row.rowId ? { ...r, amount: e.target.value } : r))
-                              )
-                            }
-                            placeholder={`مبلغ الدفعة #${idx + 1}`}
-                            className="w-32 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono-num text-xs font-bold dark:border-slate-700 dark:bg-slate-950"
-                          />
-                          {splitRemaining > 0 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSplitRows((prev) =>
-                                  prev.map((r) =>
-                                    r.rowId === row.rowId
-                                      ? {
-                                          ...r,
-                                          amount: String(
-                                            Number((Number(r.amount || 0) + splitRemaining).toFixed(2))
-                                          ),
-                                        }
-                                      : r
-                                  )
-                                )
-                              }
-                              className="rounded border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
-                            >
-                              تعبئة المتبقي
-                            </button>
-                          )}
-                          {needsRef && (
-                            <input
-                              type="text"
-                              value={row.referenceCode}
-                              onChange={(e) =>
-                                setSplitRows((prev) =>
-                                  prev.map((r) =>
-                                    r.rowId === row.rowId ? { ...r, referenceCode: e.target.value } : r
-                                  )
-                                )
-                              }
-                              placeholder="مرجع التحويل"
-                              className="flex-1 min-w-0 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono-num text-[11px] dark:border-slate-700 dark:bg-slate-950"
-                            />
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div className="flex items-center justify-between border-t border-emerald-200/70 pt-2 text-xs dark:border-emerald-900/50">
-                  <span className="text-slate-600 dark:text-slate-300">
-                    الموزع: <strong className="font-mono-num">{formatEGP(splitPaidSum)}</strong>
-                  </span>
-                  <span
-                    className={`font-mono-num font-bold ${
-                      Math.abs(splitRemaining) <= 0.05
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-rose-600 dark:text-rose-400'
-                    }`}
-                  >
-                    {Math.abs(splitRemaining) <= 0.05
-                      ? 'مطابق بالكامل'
-                      : splitRemaining > 0
-                        ? `متبقي: ${formatEGP(splitRemaining)}`
-                        : `زيادة: ${formatEGP(Math.abs(splitRemaining))}`}
-                  </span>
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
                 {splitUsesCredit && !customerId && (
                   <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
                     اختر عميلاً مسجلاً بالأعلى لترحيل الجزء الآجل على حسابه.
@@ -2047,7 +2220,7 @@ export function PosView({
               </div>
             )}
 
-            {(paymentMethod === 'credit' || splitUsesCredit) && customerId && (
+            {(paymentMethod === 'credit' || splitUsesCredit || unpaidCreditRemainder > 0.01) && customerId && (
               <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-700 dark:bg-slate-950">
                 <label className="font-semibold text-slate-700 dark:text-slate-300">
                   تاريخ استحقاق السداد الآجل (اختياري)
@@ -2056,21 +2229,22 @@ export function PosView({
                   type="date"
                   value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
-                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-900"
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                 />
-              </div>
-            )}
-
-            {paymentMethod === 'credit' && !customerId && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300">
-                اختر عميلاً مسجلاً من الأعلى لتسجيل الفاتورة على حسابه الآجل.
               </div>
             )}
           </div>
 
           {errMsg && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
-              {errMsg}
+            <div
+              ref={errBannerRef}
+              role="alert"
+              className="flex items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
+            >
+              <span>{errMsg}</span>
+              <button type="button" onClick={() => setErrMsg(null)}>
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
 
@@ -2079,6 +2253,7 @@ export function PosView({
             disabled={
               submitting ||
               liveCart.length === 0 ||
+              walkInPaymentBlocked ||
               (paymentMethod === 'credit' && !customerId) ||
               (paymentMethod === 'split' && !splitValid)
             }
@@ -2145,6 +2320,92 @@ export function PosView({
         }
       />
 
+      {/* Quick Add Customer / Product / Split Payment & Cart Context Menu */}
+      <QuickAddCustomerModal
+        open={quickAddCustomerOpen}
+        onClose={() => setQuickAddCustomerOpen(false)}
+        apiFetch={apiFetch}
+        onCreated={handleQuickCustomerCreated}
+      />
+
+      <QuickAddProductModal
+        open={quickAddProductOpen}
+        onClose={() => setQuickAddProductOpen(false)}
+        activeActivity={activeActivity}
+        suppliers={suppliers}
+        apiFetch={apiFetch}
+        onCreated={handleQuickProductCreated}
+      />
+
+      <SplitPaymentModal
+        open={splitModalOpen}
+        onClose={() => setSplitModalOpen(false)}
+        totalDue={remainingToSettle}
+        treasuries={treasuries}
+        paymentConfig={paymentConfig}
+        hasRegisteredCustomer={Boolean(customerId)}
+        customerName={selectedCustomer?.name}
+        initialAllocations={splitAllocations}
+        onConfirm={(nextAllocs) => {
+          setSplitAllocations(nextAllocs);
+          setPaymentMethod('split');
+        }}
+      />
+
+      {cartContextMenu && (
+        <RowContextMenu
+          x={cartContextMenu.x}
+          y={cartContextMenu.y}
+          title={cartContextMenu.data.product.name}
+          subtitle={`${formatNum(cartContextMenu.data.quantity)} × ${formatEGP(cartContextMenu.data.unitSalePrice)}`}
+          onClose={() => setCartContextMenu(null)}
+          items={((): ContextMenuItem[] => {
+            const pid = cartContextMenu.data.product.id;
+            return [
+              {
+                id: 'tier-retail',
+                label: 'تطبيق سعر القطاعي',
+                icon: <Layers className="h-3.5 w-3.5" />,
+                onClick: () => updateLineTier(pid, 'retail'),
+              },
+              {
+                id: 'tier-half',
+                label: 'تطبيق سعر نصف الجملة',
+                icon: <Layers className="h-3.5 w-3.5" />,
+                onClick: () => updateLineTier(pid, 'half_wholesale'),
+              },
+              {
+                id: 'tier-whole',
+                label: 'تطبيق سعر الجملة',
+                icon: <Layers className="h-3.5 w-3.5" />,
+                onClick: () => updateLineTier(pid, 'wholesale'),
+              },
+              {
+                id: 'qty-inc',
+                label: 'زيادة الكمية (+1)',
+                icon: <Plus className="h-3.5 w-3.5" />,
+                dividerBefore: true,
+                onClick: () => updateLineQty(pid, 1),
+              },
+              {
+                id: 'qty-dec',
+                label: 'إنقاص الكمية (-1)',
+                icon: <Minus className="h-3.5 w-3.5" />,
+                onClick: () => updateLineQty(pid, -1),
+              },
+              {
+                id: 'remove',
+                label: 'حذف الصنف من السلة',
+                icon: <Trash2 className="h-3.5 w-3.5" />,
+                danger: true,
+                dividerBefore: true,
+                onClick: () => updateLineQty(pid, -cartContextMenu.data.quantity),
+              },
+            ];
+          })()}
+        />
+      )}
+
       {/* Post-Sale Thermal Receipt Modal */}
       <PosReceiptModal
         invoice={receiptInvoice}
@@ -2155,6 +2416,57 @@ export function PosView({
         onPrint={printDocument}
         onPreview={openPrintPreview}
       />
+
+      {/* Confirm Clear Cart Modal */}
+      {confirmClearCartOpen && (
+        <div className="no-print fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                تأكيد تفريغ سلة الفاتورة
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConfirmClearCartOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              توجد أصناف غير محفوظة في سلة الفاتورة الحالية ({liveCart.length} صنف). هل تريد تفريغها والبدء في فاتورة جديدة؟
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmClearCartOpen(false)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCart([]);
+                  setSelectedCartIds({});
+                  setCustomerId('');
+                  setPaymentMethod('cash');
+                  setOverrideApproval(null);
+                  setActiveCustomerDiscountPct(null);
+                  setInvoiceDiscount(0);
+                  setPaidAmount('');
+                  setPaymentRef('');
+                  setDueDate('');
+                  setConfirmClearCartOpen(false);
+                }}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
+              >
+                تأكيد الإفراغ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

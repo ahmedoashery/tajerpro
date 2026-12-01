@@ -115,16 +115,16 @@ export function PurchaseReturnModal({
         className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
-          <h3 className="font-display text-base font-bold flex items-center gap-2">
+          <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <RotateCcw className="h-4 w-4 text-rose-600" />
             <span>مرتجع مشتريات للمورد — {purchase.purchaseNumber}</span>
           </h3>
-          <button type="button" onClick={onClose}>
-            <X className="h-4 w-4 text-slate-400" />
+          <button type="button" onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="text-xs text-slate-500 flex flex-wrap items-center gap-3 font-mono-num">
+        <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-3 font-mono-num">
           <span>المورد: {purchase.supplierName}</span>
           <span>·</span>
           <span>الآجل المتبقي على الفاتورة: {formatEGP(purchase.remainingDebt)}</span>
@@ -132,7 +132,7 @@ export function PurchaseReturnModal({
 
         <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
           <table className="w-full text-right text-xs">
-            <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950">
+            <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
               <tr>
                 <th className="px-3 py-2">الصنف</th>
                 <th className="px-3 py-2">المتاح للإرجاع</th>
@@ -147,11 +147,11 @@ export function PurchaseReturnModal({
                 const qtyVal = Number(returnQuantities[it.id] || 0);
                 return (
                   <tr key={it.id}>
-                    <td className="px-3 py-2 font-semibold">{it.productName}</td>
-                    <td className="px-3 py-2 font-mono-num">
+                    <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">{it.productName}</td>
+                    <td className="px-3 py-2 font-mono-num text-slate-700 dark:text-slate-300">
                       {formatNum(maxRet)} {it.unit}
                     </td>
-                    <td className="px-3 py-2 font-mono-num">{formatEGP(it.unitCost)}</td>
+                    <td className="px-3 py-2 font-mono-num text-slate-700 dark:text-slate-300">{formatEGP(it.unitCost)}</td>
                     <td className="px-3 py-2">
                       <input
                         type="number"
@@ -164,7 +164,7 @@ export function PurchaseReturnModal({
                           const n = Math.max(0, Math.min(maxRet, Number(e.target.value) || 0));
                           setReturnQuantities((prev) => ({ ...prev, [it.id]: n }));
                         }}
-                        className="w-24 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                        className="w-24 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                       />
                     </td>
                     <td className="px-3 py-2 font-mono-num font-bold text-rose-600">
@@ -179,7 +179,7 @@ export function PurchaseReturnModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
           <div>
-            <label className="block font-semibold mb-1">آلية تسوية الفائض النقدي بعد خصم الآجل</label>
+            <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">آلية تسوية الفائض النقدي بعد خصم الآجل</label>
             <SearchableSelect
               value={refundMethod}
               onChange={(v) => setRefundMethod(v as 'cash' | 'bank_transfer' | 'credit')}
@@ -193,7 +193,7 @@ export function PurchaseReturnModal({
 
           {cashRefundPreview > 0 && refundMethod !== 'credit' && activeTreasuries.length > 0 ? (
             <div>
-              <label className="block font-semibold mb-1">الخزينة المستلمة للمرتجع النقدي</label>
+              <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">الخزينة المستلمة للمرتجع النقدي</label>
               <SearchableSelect
                 value={treasuryId}
                 onChange={setTreasuryId}
@@ -206,11 +206,11 @@ export function PurchaseReturnModal({
             </div>
           ) : (
             <div>
-              <label className="block font-semibold mb-1">سبب المرتجع</label>
+              <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">سبب المرتجع</label>
               <input
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
           )}
@@ -218,39 +218,39 @@ export function PurchaseReturnModal({
 
         {cashRefundPreview > 0 && refundMethod !== 'credit' && (
           <div className="text-xs">
-            <label className="block font-semibold mb-1">سبب المرتجع</label>
+            <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1">سبب المرتجع</label>
             <input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
         )}
 
         <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-mono-num dark:border-slate-800 dark:bg-slate-950">
           <div>
-            <div className="text-slate-500">إجمالي المرتجع</div>
-            <div className="font-bold text-rose-600">{formatEGP(totalReturnAmount)}</div>
+            <div className="text-slate-500 dark:text-slate-400">إجمالي المرتجع</div>
+            <div className="font-bold text-rose-600 dark:text-rose-400">{formatEGP(totalReturnAmount)}</div>
           </div>
           <div>
-            <div className="text-slate-500">خصم من مديونية المورد</div>
+            <div className="text-slate-500 dark:text-slate-400">خصم من مديونية المورد</div>
             <div className="font-bold text-slate-900 dark:text-white">{formatEGP(debtReductionPreview)}</div>
           </div>
           <div>
-            <div className="text-slate-500">مسترد للخزينة</div>
-            <div className="font-bold text-emerald-600">
+            <div className="text-slate-500 dark:text-slate-400">مسترد للخزينة</div>
+            <div className="font-bold text-emerald-600 dark:text-emerald-400">
               {refundMethod === 'credit' ? formatEGP(0) : formatEGP(cashRefundPreview)}
             </div>
           </div>
         </div>
 
-        {errMsg && <div className="text-xs font-medium text-rose-600">{errMsg}</div>}
+        {errMsg && <div className="text-xs font-medium text-rose-600 dark:text-rose-400">{errMsg}</div>}
 
         <div className="flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             إلغاء
           </button>

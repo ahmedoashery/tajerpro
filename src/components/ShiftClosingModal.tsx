@@ -130,7 +130,7 @@ export function ShiftClosingModal({
             <button
               type="button"
               onClick={loadSummary}
-              className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               title="تحديث الأرقام"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -138,7 +138,7 @@ export function ShiftClosingModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <X className="h-4 w-4" />
             </button>
@@ -222,19 +222,19 @@ export function ShiftClosingModal({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
                 <div>
-                  <label className="block font-medium mb-1">عهدة بداية الوردية (فكة الدرج)</label>
+                  <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">عهدة بداية الوردية (فكة الدرج)</label>
                   <input
                     type="number"
                     min={0}
                     step="0.01"
                     value={openingFloat}
                     onChange={(e) => setOpeningFloat(Math.max(0, Number(e.target.value)))}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-medium mb-1">النقدي المتوقع بالدرج (صافي الحركة)</label>
+                  <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">النقدي المتوقع بالدرج (صافي الحركة)</label>
                   <div className="rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 font-mono-num text-sm font-bold text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-white">
                     {formatEGP(expectedCash)}
                   </div>
@@ -268,7 +268,7 @@ export function ShiftClosingModal({
                 </div>
 
                 <div>
-                  <label className="block font-medium mb-1">الجرد الفعلي للنقدية بالدرج</label>
+                  <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">الجرد الفعلي للنقدية بالدرج</label>
                   <input
                     type="number"
                     min={0}
@@ -276,7 +276,7 @@ export function ShiftClosingModal({
                     required
                     value={actualCash}
                     onChange={(e) => setActualCash(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-sm font-bold focus:border-emerald-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-sm font-bold text-slate-900 focus:border-emerald-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
@@ -301,13 +301,13 @@ export function ShiftClosingModal({
               </div>
 
               <div>
-                <label className="block text-xs font-medium mb-1">ملاحظات تقفيل الوردية (اختياري)</label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">ملاحظات تقفيل الوردية (اختياري)</label>
                 <input
                   type="text"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="مثال: تم تسليم الدرج لموظف الوردية المسائية..."
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
 
@@ -315,7 +315,7 @@ export function ShiftClosingModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   إغلاق
                 </button>

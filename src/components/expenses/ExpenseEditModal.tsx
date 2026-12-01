@@ -90,18 +90,18 @@ export function ExpenseEditModal({
 
         <div className="space-y-3 text-xs">
           <div>
-            <label className="block font-medium mb-1">بيان المصروف</label>
+            <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">بيان المصروف</label>
             <input
               required
               value={editForm.title}
               onChange={(e) => setEditForm((p) => ({ ...p, title: e.target.value }))}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium mb-1">التصنيف</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">التصنيف</label>
               <SearchableSelect
                 value={editForm.category}
                 onChange={(v) => setEditForm((p) => ({ ...p, category: v as ExpenseCategory }))}
@@ -112,7 +112,7 @@ export function ExpenseEditModal({
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">المبلغ (ج.م)</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">المبلغ (ج.م)</label>
               <input
                 required
                 type="number"
@@ -120,34 +120,34 @@ export function ExpenseEditModal({
                 step="0.01"
                 value={editForm.amount}
                 onChange={(e) => setEditForm((p) => ({ ...p, amount: e.target.value }))}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium mb-1">تاريخ المصروف</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">تاريخ المصروف</label>
               <input
                 type="date"
                 value={editForm.createdAt}
                 onChange={(e) => setEditForm((p) => ({ ...p, createdAt: e.target.value }))}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">رقم الإيصال / المرجع</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">رقم الإيصال / المرجع</label>
               <input
                 value={editForm.receiptRef}
                 onChange={(e) => setEditForm((p) => ({ ...p, receiptRef: e.target.value }))}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
           </div>
 
           {activeTreasuries.length > 0 && (
             <div>
-              <label className="block font-medium mb-1">الخزينة المصروف منها</label>
+              <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">الخزينة المصروف منها</label>
               <SearchableSelect
                 value={editForm.treasuryId}
                 onChange={(v) => {
@@ -168,22 +168,22 @@ export function ExpenseEditModal({
           )}
 
           <div>
-            <label className="block font-medium mb-1">ملاحظات</label>
+            <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">ملاحظات</label>
             <input
               value={editForm.notes}
               onChange={(e) => setEditForm((p) => ({ ...p, notes: e.target.value }))}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
         </div>
 
-        {errMsg && <div className="text-xs font-medium text-rose-600">{errMsg}</div>}
+        {errMsg && <div className="text-xs font-medium text-rose-600 dark:text-rose-400">{errMsg}</div>}
 
         <div className="flex justify-end gap-2 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             إلغاء
           </button>

@@ -3,6 +3,7 @@ import {
   Barcode,
   CalendarClock,
   ClipboardCheck,
+  Copy,
   Edit3,
   FileSpreadsheet,
   History,
@@ -15,10 +16,11 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePrint } from '../context/PrintContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
+import { useSectionPrefs, type SectionDefinition } from '../hooks/useSectionPrefs';
 import type {
   Product,
   ProductBatch,
@@ -46,6 +48,7 @@ import {
   StockMovementsModal,
   StocktakeModal,
 } from './inventory/InventoryOperationsModals';
+import { ProductImportModal } from './inventory/ProductImportWorkspace';
 import {
   ActiveExcelFiltersBar,
   type ExcelColumnDef,
@@ -53,6 +56,13 @@ import {
   InfiniteTableFooter,
   useExcelTableFilter,
 } from './ui/ExcelColumnFilter';
+import { RowContextMenu, type RowContextMenuState } from './ui/RowContextMenu';
+import { ViewCustomizerBar } from './ui/ViewCustomizerBar';
+
+const INVENTORY_SECTIONS: SectionDefinition[] = [
+  { id: 'summary_strip', label: 'ملخص تقييم وحالة المخزون' },
+  { id: 'secondary_tools', label: 'أدوات الجرد والتشغيلات والعروض' },
+];
 
 interface InventoryViewProps {
   products: Product[];
@@ -61,10 +71,12 @@ interface InventoryViewProps {
   priceHistory: ProductPriceHistory[];
   movements?: StockMovement[];
   suppliers: Supplier[];
+  activities?: StoreActivityProfile[];
   activeActivity: StoreActivityProfile;
   settings: StoreSettings;
   currentUser: StaffUser;
   canEditStockAndPrices: boolean;
+  canManageDataXlsx?: boolean;
   canViewCosts: boolean;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
   onMutated: (msg: string) => void;
@@ -84,10 +96,12 @@ export function InventoryView({
   priceHistory,
   movements = [],
   suppliers,
+  activities,
   activeActivity,
   settings,
   currentUser,
   canEditStockAndPrices,
+  canManageDataXlsx,
   canViewCosts,
   apiFetch,
   onMutated,
@@ -104,6 +118,7 @@ export function InventoryView({
   const [showBarcodeModal, setShowBarcodeModal] = useState(false);
   const [barcodeSingleMode, setBarcodeSingleMode] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [editPriceProduct, setEditPriceProduct] = useState<Product | null>(null);
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
   const [historyProduct, setHistoryProduct] = useState<Product | null>(null);
@@ -116,6 +131,13 @@ export function InventoryView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [contextMenu, setContextMenu] = useState<RowContextMenuState<Product> | null>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+
+  const { isVisible, toggleSection, showAll, resetSections } = useSectionPrefs(
+    'inventory',
+    INVENTORY_SECTIONS
+  );
 
   const getProductStatus = (p: Product): Exclude<StockFilter, 'all'> => {
     if (p.stockQty <= 0) return 'out';
@@ -179,7 +201,8 @@ export function InventoryView({
   const { visibleItems, visibleCount, totalCount, hasMore, loadMore, sentinelRef } =
     useInfiniteScroll(filtered, {
       batchSize: 15,
-      resetKey: `${debouncedSearch}-${statusFilter}-${excel.activeFilterKeys.join(',')}-${excel.sortState.columnKey}-${excel.sortState.direction}`,
+      resetKey: `${debouncedSearch}-${statusFilter}-${viewMode}-${excel.activeFilterKeys.join(',')}-${excel.sortState.columnKey}-${excel.sortState.direction}`,
+      rootRef: listScrollRef,
     });
 
   useEffect(() => {
@@ -394,7 +417,21 @@ export function InventoryView({
 
   return (
     <div className="space-y-5">
+      <div className="no-print flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+          إدارة الأصناف والباركود ({inventorySummary.total} صنف)
+        </div>
+        <ViewCustomizerBar
+          sections={INVENTORY_SECTIONS}
+          isVisible={isVisible}
+          onToggle={toggleSection}
+          onShowAll={showAll}
+          onReset={resetSections}
+        />
+      </div>
+
       {/* Live Inventory Valuation & Clickable Stock Health Strip */}
+      {isVisible('summary_strip') && (
       <div className="no-print grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
         <button
           type="button"
@@ -467,6 +504,7 @@ export function InventoryView({
           </div>
         </div>
       </div>
+      )}
 
       {/* Toolbar */}
       <div className="no-print flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
@@ -478,7 +516,7 @@ export function InventoryView({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="ابحث بالاسم أو الباركود أو التصنيف..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-sm focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-sm text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
@@ -536,101 +574,105 @@ export function InventoryView({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowBatchesModal(true)}
-            className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-          >
-            <CalendarClock
-              className={`h-4 w-4 ${
-                batchExpiryMetrics.expired > 0
-                  ? 'text-rose-600'
-                  : batchExpiryMetrics.expiringSoon > 0
-                    ? 'text-amber-600'
-                    : 'text-emerald-600'
-              }`}
-            />
-            <span>التشغيلات والصلاحية (FEFO)</span>
-            {batchExpiryMetrics.urgentTotal > 0 && (
-              <span
-                className={`font-mono-num text-[11px] font-bold ${
-                  batchExpiryMetrics.expired > 0 ? 'text-rose-600' : 'text-amber-600'
-                }`}
+          {isVisible('secondary_tools') && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowBatchesModal(true)}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
               >
-                ({batchExpiryMetrics.urgentTotal})
-              </span>
-            )}
-          </button>
+                <CalendarClock
+                  className={`h-4 w-4 ${
+                    batchExpiryMetrics.expired > 0
+                      ? 'text-rose-600'
+                      : batchExpiryMetrics.expiringSoon > 0
+                        ? 'text-amber-600'
+                        : 'text-emerald-600'
+                  }`}
+                />
+                <span>التشغيلات والصلاحية (FEFO)</span>
+                {batchExpiryMetrics.urgentTotal > 0 && (
+                  <span
+                    className={`font-mono-num text-[11px] font-bold ${
+                      batchExpiryMetrics.expired > 0 ? 'text-rose-600' : 'text-amber-600'
+                    }`}
+                  >
+                    ({batchExpiryMetrics.urgentTotal})
+                  </span>
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setShowPromotionsModal(true)}
-            className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-          >
-            <Tag className="h-4 w-4 text-emerald-600" />
-            <span>العروض الترويجية ({activePromotionsCount})</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setShowPromotionsModal(true)}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Tag className="h-4 w-4 text-emerald-600" />
+                <span>العروض الترويجية ({activePromotionsCount})</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={handleExportProductsXlsx}
-            className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-          >
-            <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-            <span>تصدير Excel</span>
-          </button>
+              <button
+                type="button"
+                onClick={handleExportProductsXlsx}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                <span>تصدير Excel</span>
+              </button>
 
-          {onOpenDataHub && (
-            <button
-              type="button"
-              onClick={onOpenDataHub}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-            >
-              <FileSpreadsheet className="h-4 w-4 text-sky-600" />
-              <span>استيراد XLSX</span>
-            </button>
-          )}
+              {(canEditStockAndPrices || canManageDataXlsx) && (
+                <button
+                  type="button"
+                  onClick={() => setShowImportModal(true)}
+                  className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50/70 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/30 dark:text-sky-200 dark:hover:bg-sky-950/50 whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="h-4 w-4 text-sky-600" />
+                  <span>استيراد وتخصيص (Excel/CSV)</span>
+                </button>
+              )}
 
-          <button
-            type="button"
-            onClick={() => setShowMovementsModal(true)}
-            className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-          >
-            <Activity className="h-4 w-4 text-emerald-600" />
-            <span>حركة المخزن</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setShowMovementsModal(true)}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Activity className="h-4 w-4 text-emerald-600" />
+                <span>حركة المخزن</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => openBarcodeSheet()}
-            className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-          >
-            <Barcode className="h-4 w-4 text-emerald-600" />
-            <span>
-              {selectedCount > 0 ? `ملصقات الباركود (${selectedCount})` : 'طباعة ملصقات باركود'}
-            </span>
-          </button>
+              <button
+                type="button"
+                onClick={() => openBarcodeSheet()}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Barcode className="h-4 w-4 text-emerald-600" />
+                <span>
+                  {selectedCount > 0 ? `ملصقات الباركود (${selectedCount})` : 'طباعة ملصقات باركود'}
+                </span>
+              </button>
 
-          {canEditStockAndPrices && (
-            <button
-              type="button"
-              onClick={() => setShowBulkPriceModal(true)}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-            >
-              <Percent className="h-4 w-4 text-amber-600" />
-              <span>تعديل أسعار جماعي</span>
-            </button>
-          )}
+              {canEditStockAndPrices && (
+                <button
+                  type="button"
+                  onClick={() => setShowBulkPriceModal(true)}
+                  className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Percent className="h-4 w-4 text-amber-600" />
+                  <span>تعديل أسعار جماعي</span>
+                </button>
+              )}
 
-          {canEditStockAndPrices && (
-            <button
-              type="button"
-              onClick={() => setShowStocktakeModal(true)}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-            >
-              <ClipboardCheck className="h-4 w-4 text-emerald-600" />
-              <span>جرد فعلي ومطابقة</span>
-            </button>
+              {canEditStockAndPrices && (
+                <button
+                  type="button"
+                  onClick={() => setShowStocktakeModal(true)}
+                  className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <ClipboardCheck className="h-4 w-4 text-emerald-600" />
+                  <span>جرد فعلي ومطابقة</span>
+                </button>
+              )}
+            </>
           )}
 
           {canEditStockAndPrices && (
@@ -665,6 +707,7 @@ export function InventoryView({
       {/* Inventory Table or Cards Grid */}
       {viewMode === 'cards' ? (
         <div className="space-y-4">
+          <div ref={listScrollRef} className="max-h-[540px] overflow-auto pr-0.5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {visibleItems.map((p) => {
               const st = getProductStatus(p);
@@ -682,6 +725,10 @@ export function InventoryView({
               return (
                 <div
                   key={p.id}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setContextMenu({ x: e.clientX, y: e.clientY, data: p });
+                  }}
                   className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 flex flex-col justify-between gap-3"
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -778,6 +825,7 @@ export function InventoryView({
               );
             })}
           </div>
+          </div>
           <InfiniteTableFooter
             visibleCount={visibleCount}
             totalCount={totalCount}
@@ -788,9 +836,9 @@ export function InventoryView({
         </div>
       ) : (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="overflow-x-auto">
+          <div ref={listScrollRef} className="overflow-auto max-h-[460px]">
             <table className="w-full text-right text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+              <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                 <tr>
                   <th className="no-print w-10 px-3 py-3 text-center">
                     <input
@@ -891,7 +939,14 @@ export function InventoryView({
                           : 'text-emerald-600 dark:text-emerald-400';
 
                   return (
-                    <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <tr
+                      key={p.id}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setContextMenu({ x: e.clientX, y: e.clientY, data: p });
+                      }}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                    >
                       <td className="no-print px-3 py-3 text-center">
                         <input
                           type="checkbox"
@@ -1119,6 +1174,80 @@ export function InventoryView({
         onClose={() => setShowPromotionsModal(false)}
         onSuccess={onMutated}
       />
+
+      <ProductImportModal
+        open={showImportModal}
+        products={products}
+        suppliers={suppliers}
+        activities={activities && activities.length > 0 ? activities : [activeActivity]}
+        activeActivity={activeActivity}
+        settings={settings}
+        canManageDataXlsx={canManageDataXlsx ?? canEditStockAndPrices}
+        canViewCosts={canViewCosts}
+        apiFetch={apiFetch}
+        onClose={() => setShowImportModal(false)}
+        onOpenDataHub={onOpenDataHub}
+        onMutated={onMutated}
+      />
+
+      {contextMenu && (
+        <RowContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.data.name}
+          subtitle={`الرصيد: ${formatNum(contextMenu.data.stockQty)} ${contextMenu.data.unit} · ${formatEGP(contextMenu.data.currentSalePrice)}`}
+          onClose={() => setContextMenu(null)}
+          items={[
+            ...(canEditStockAndPrices
+              ? [
+                  {
+                    id: 'restock',
+                    label: 'توريد كمية للمخزون',
+                    icon: <PackagePlus className="h-3.5 w-3.5" />,
+                    onClick: () => setRestockProduct(contextMenu.data),
+                  },
+                  {
+                    id: 'edit_price',
+                    label: 'تعديل / تسعير الصنف',
+                    icon: <Edit3 className="h-3.5 w-3.5" />,
+                    onClick: () => setEditPriceProduct(contextMenu.data),
+                  },
+                ]
+              : []),
+            {
+              id: 'history',
+              label: 'سجل تغييرات الأسعار',
+              icon: <History className="h-3.5 w-3.5" />,
+              onClick: () => setHistoryProduct(contextMenu.data),
+            },
+            {
+              id: 'barcode',
+              label: 'طباعة ملصقات باركود وسعر',
+              icon: <Barcode className="h-3.5 w-3.5" />,
+              onClick: () => openBarcodeSheet(contextMenu.data),
+            },
+            {
+              id: 'copy_barcode',
+              label: 'نسخ الباركود',
+              icon: <Copy className="h-3.5 w-3.5" />,
+              onClick: () =>
+                navigator.clipboard?.writeText(contextMenu.data.barcode || contextMenu.data.name).catch(() => undefined),
+            },
+            ...(canEditStockAndPrices
+              ? [
+                  {
+                    id: 'delete',
+                    label: 'حذف الصنف',
+                    icon: <Trash2 className="h-3.5 w-3.5" />,
+                    danger: true,
+                    dividerBefore: true,
+                    onClick: () => setConfirmDeleteId(contextMenu.data.id),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
     </div>
   );
 }

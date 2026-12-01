@@ -6,10 +6,30 @@
     --font-display: 'Cairo', 'IBM Plex Sans Arabic', sans-serif;
     --font-sans: 'IBM Plex Sans Arabic', 'Cairo', sans-serif;
     --font-mono: 'IBM Plex Mono', monospace;
+    --theme-canvas: #f8fafc;
+    --theme-surface: #ffffff;
+    --theme-surface-muted: #f1f5f9;
+    --theme-border: #e2e8f0;
+    --theme-accent: #059669;
+    --theme-accent-hover: #047857;
+    --theme-accent-soft: #ecfdf5;
+    --theme-accent-ink: #065f46;
+    color-scheme: light;
   }
 
   html {
     font-family: var(--font-sans);
+    font-size: 16px;
+  }
+
+  html[data-font-scale="clear_plus"] {
+    font-size: 17.5px;
+  }
+
+  html.dark {
+    color-scheme: dark;
+    background-color: #0b1120;
+    color: #f1f5f9;
   }
 
   h1, h2, h3, .font-display {
@@ -25,9 +45,64 @@
     font-variant-numeric: tabular-nums;
   }
 
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+
   html,
   body {
     overflow-x: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--theme-accent);
+    outline-offset: 1px;
+  }
+
+  html.dark input:not([type='checkbox']):not([type='radio']),
+  html.dark select,
+  html.dark textarea {
+    color: #f1f5f9;
+  }
+
+  html.dark select option,
+  html.dark select optgroup {
+    background-color: #0f172a;
+    color: #f1f5f9;
+  }
+
+  html.dark input::placeholder,
+  html.dark textarea::placeholder {
+    color: #94a3b8;
+  }
+
+  html:not(.dark) input::placeholder,
+  html:not(.dark) textarea::placeholder {
+    color: #64748b;
+  }
+
+  html.dark ::selection {
+    background-color: rgba(16, 185, 129, 0.28);
+    color: #f8fafc;
+  }
+
+  html.dark *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  html.dark *::-webkit-scrollbar-track {
+    background: #0f172a;
+  }
+
+  html.dark *::-webkit-scrollbar-thumb {
+    background: #334155;
+    border-radius: 9999px;
+    border: 2px solid #0f172a;
+  }
+
+  html.dark *::-webkit-scrollbar-thumb:hover {
+    background: #475569;
   }
 
   .no-scrollbar::-webkit-scrollbar {
@@ -37,6 +112,493 @@
   .no-scrollbar {
     -ms-overflow-style: none;
     scrollbar-width: none;
+  }
+}
+
+/* ==========================================================================
+   UNIVERSAL LEGIBILITY ENHANCEMENTS (Screen Only)
+   ========================================================================== */
+@media screen {
+  html:not(.dark) .app-desktop-shell .text-slate-400 {
+    color: #526277;
+  }
+
+  html.dark .app-desktop-shell .text-slate-500 {
+    color: #94a3b8;
+  }
+
+  html[data-font-scale="clear_plus"] .app-desktop-shell table:not(.print-table) th,
+  html[data-font-scale="clear_plus"] .app-desktop-shell table:not(.print-table) td {
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+}
+
+/* ==========================================================================
+   THEME 2: CLASSIC CLARITY (الثيم الكلاسيكي — وضوح البيانات والخطوط)
+   ========================================================================== */
+html[data-theme="classic_clarity"] {
+  --font-display: 'Tajawal', 'Cairo', sans-serif;
+  --font-sans: 'Tajawal', 'IBM Plex Sans Arabic', sans-serif;
+  --theme-canvas: #f1f2ee;
+  --theme-surface: #ffffff;
+  --theme-surface-muted: #e9ecf1;
+  --theme-border: #b8c4d4;
+  --theme-accent: #1d4ed8;
+  --theme-accent-hover: #1e40af;
+  --theme-accent-soft: #eff6ff;
+  --theme-accent-ink: #1e3a8a;
+}
+
+@media screen {
+  html[data-theme="classic_clarity"]:not(.dark) body,
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell {
+    background-color: #f1f2ee;
+    color: #0f172a;
+  }
+
+  html[data-theme="classic_clarity"].dark body,
+  html[data-theme="classic_clarity"].dark .app-desktop-shell {
+    background-color: #0c121d;
+    color: #f8fafc;
+  }
+
+  /* Strong readable contrast on labels & secondary metrics */
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell .text-slate-400 {
+    color: #475569;
+  }
+
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell .text-slate-500 {
+    color: #334155;
+  }
+
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell .text-slate-600 {
+    color: #1e293b;
+  }
+
+  html[data-theme="classic_clarity"].dark .app-desktop-shell .text-slate-400 {
+    color: #cbd5e1;
+  }
+
+  html[data-theme="classic_clarity"].dark .app-desktop-shell .text-slate-500 {
+    color: #cbd5e1;
+  }
+
+  /* Crisp institutional borders instead of faint hairlines */
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell .border-slate-200,
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell .border-slate-100 {
+    border-color: #c2cddb;
+  }
+
+  html[data-theme="classic_clarity"].dark .app-desktop-shell .border-slate-800,
+  html[data-theme="classic_clarity"].dark .app-desktop-shell .border-slate-700 {
+    border-color: #334155;
+  }
+
+  /* Classic Royal Navy primary controls & active states */
+  html[data-theme="classic_clarity"] button.bg-emerald-600,
+  html[data-theme="classic_clarity"] a.bg-emerald-600 {
+    background-color: #1d4ed8;
+    border-color: #1e40af;
+    color: #ffffff;
+  }
+
+  html[data-theme="classic_clarity"] button.bg-emerald-600:hover,
+  html[data-theme="classic_clarity"] a.bg-emerald-600:hover {
+    background-color: #1e40af;
+  }
+
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell aside nav button.bg-emerald-50 {
+    background-color: #dbeafe;
+    color: #1e3a8a;
+    border: 1px solid #93c5fd;
+    font-weight: 700;
+  }
+
+  html[data-theme="classic_clarity"].dark .app-desktop-shell aside nav button[class*="bg-emerald"] {
+    background-color: rgba(37, 99, 235, 0.22);
+    color: #93c5fd;
+    border: 1px solid rgba(59, 130, 246, 0.4);
+  }
+
+  /* Classic crisp corner geometry */
+  html[data-theme="classic_clarity"] .app-desktop-shell .rounded-2xl {
+    border-radius: 10px;
+  }
+
+  html[data-theme="classic_clarity"] .app-desktop-shell .rounded-xl {
+    border-radius: 8px;
+  }
+
+  /* Classic clear data tables */
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell table:not(.print-table) thead th {
+    background-color: #e8edf4;
+    color: #0f172a;
+    font-weight: 800;
+    border-bottom: 2px solid #94a3b8;
+  }
+
+  html[data-theme="classic_clarity"].dark .app-desktop-shell table:not(.print-table) thead th {
+    background-color: #1b2638;
+    color: #f8fafc;
+    font-weight: 800;
+    border-bottom: 2px solid #475569;
+  }
+
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell table:not(.print-table) tbody td {
+    border-bottom: 1px solid #cbd5e1;
+    color: #0f172a;
+  }
+
+  html[data-theme="classic_clarity"].dark .app-desktop-shell table:not(.print-table) tbody td {
+    border-bottom: 1px solid #293548;
+  }
+
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell table:not(.print-table) tbody tr:nth-child(even) {
+    background-color: #f8fafc;
+  }
+
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell table:not(.print-table) tbody tr:hover {
+    background-color: #eff6ff;
+  }
+
+  /* Classic Active Tab Indicator */
+  html[data-theme="classic_clarity"]:not(.dark) .app-desktop-shell .rounded-t-lg.font-bold {
+    color: #1e40af;
+    border-top: 2px solid #1d4ed8;
+    background-color: #f1f2ee;
+  }
+
+  html[data-theme="classic_clarity"].dark .app-desktop-shell .rounded-t-lg.font-bold {
+    color: #93c5fd;
+    border-top: 2px solid #3b82f6;
+    background-color: #0c121d;
+  }
+}
+
+/* ==========================================================================
+   THEME 3: EXCEL GRID (ثيم إكسيل — جداول محاسبية وشبكة خلايا)
+   ========================================================================== */
+html[data-theme="excel_grid"] {
+  --font-display: 'IBM Plex Sans Arabic', 'Cairo', sans-serif;
+  --font-sans: 'IBM Plex Sans Arabic', 'Noto Sans Arabic', sans-serif;
+  --theme-canvas: #e6e9ec;
+  --theme-surface: #ffffff;
+  --theme-surface-muted: #f3f5f7;
+  --theme-border: #b8c2cc;
+  --theme-accent: #217346;
+  --theme-accent-hover: #185c37;
+  --theme-accent-soft: #e6f2ea;
+  --theme-accent-ink: #14532d;
+}
+
+@media screen {
+  html[data-theme="excel_grid"]:not(.dark) body,
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell {
+    background-color: #e6e9ec;
+    color: #111827;
+  }
+
+  html[data-theme="excel_grid"].dark body,
+  html[data-theme="excel_grid"].dark .app-desktop-shell {
+    background-color: #0a0e13;
+    color: #f0f6fc;
+  }
+
+  /* Iconic Microsoft Excel Green Top Menu Ribbon */
+  html[data-theme="excel_grid"]:not(.dark) [role="menubar"] {
+    background-color: #217346;
+    border-bottom: 1px solid #185c37;
+    color: #ffffff;
+  }
+
+  html[data-theme="excel_grid"].dark [role="menubar"] {
+    background-color: #13472a;
+    border-bottom: 1px solid #217346;
+    color: #f0fdf4;
+  }
+
+  html[data-theme="excel_grid"] [role="menubar"] > div > button {
+    color: #ffffff;
+  }
+
+  html[data-theme="excel_grid"] [role="menubar"] > div > button[aria-expanded="true"] {
+    background-color: #144d2e;
+    color: #ffffff;
+  }
+
+  html[data-theme="excel_grid"] [role="menubar"] > div > button:hover {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+  }
+
+  html[data-theme="excel_grid"] [role="menubar"] > div > button svg {
+    color: #d1fae5;
+  }
+
+  html[data-theme="excel_grid"] [role="menubar"] > div:nth-child(2) {
+    color: rgba(255, 255, 255, 0.85);
+  }
+
+  html[data-theme="excel_grid"] [role="menubar"] > div:nth-child(2) svg {
+    color: #bbf7d0;
+  }
+
+  /* Excel Active Worksheet Tab */
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell .rounded-t-lg.font-bold {
+    background-color: #ffffff;
+    color: #217346;
+    border-top: 2px solid #217346;
+    border-left-color: #b8c2cc;
+    border-right-color: #b8c2cc;
+  }
+
+  html[data-theme="excel_grid"].dark .app-desktop-shell .rounded-t-lg.font-bold {
+    background-color: #0f141a;
+    color: #4ade80;
+    border-top: 2px solid #2ea043;
+    border-left-color: #30363d;
+    border-right-color: #30363d;
+  }
+
+  /* Sharp Rectangular Spreadsheet Geometry */
+  html[data-theme="excel_grid"] .rounded-2xl,
+  html[data-theme="excel_grid"] .rounded-xl,
+  html[data-theme="excel_grid"] .rounded-lg,
+  html[data-theme="excel_grid"] .rounded-md {
+    border-radius: 2px;
+  }
+
+  html[data-theme="excel_grid"] .rounded-t-lg {
+    border-top-left-radius: 2px;
+    border-top-right-radius: 2px;
+  }
+
+  /* Crisp Workbook Panel Borders */
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell .border-slate-200,
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell .border-slate-100 {
+    border-color: #bfc8d1;
+  }
+
+  html[data-theme="excel_grid"].dark .app-desktop-shell .border-slate-800,
+  html[data-theme="excel_grid"].dark .app-desktop-shell .border-slate-700 {
+    border-color: #30363d;
+  }
+
+  html[data-theme="excel_grid"] .app-desktop-shell .shadow-sm,
+  html[data-theme="excel_grid"] .app-desktop-shell .shadow {
+    box-shadow: none;
+  }
+
+  /* Excel Accent Green Buttons */
+  html[data-theme="excel_grid"] button.bg-emerald-600,
+  html[data-theme="excel_grid"] a.bg-emerald-600 {
+    background-color: #217346;
+    border-color: #185c37;
+    color: #ffffff;
+  }
+
+  html[data-theme="excel_grid"] button.bg-emerald-600:hover,
+  html[data-theme="excel_grid"] a.bg-emerald-600:hover {
+    background-color: #185c37;
+  }
+
+  /* Active Cell Focus Outline */
+  html[data-theme="excel_grid"] input:not([type='checkbox']):not([type='radio']):focus,
+  html[data-theme="excel_grid"] select:focus,
+  html[data-theme="excel_grid"] textarea:focus {
+    outline: 2px solid #217346;
+    outline-offset: -1px;
+    border-color: #217346;
+  }
+
+  /* FULL SPREADSHEET CELL GRIDLINES ON ALL APP TABLES */
+  html[data-theme="excel_grid"] .app-desktop-shell table:not(.print-table) {
+    border-collapse: collapse;
+  }
+
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell table:not(.print-table) {
+    border: 1px solid #b8c2cc;
+    background-color: #ffffff;
+  }
+
+  html[data-theme="excel_grid"].dark .app-desktop-shell table:not(.print-table) {
+    border: 1px solid #30363d;
+    background-color: #0f141a;
+  }
+
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell table:not(.print-table) thead th {
+    background-color: #e6f2ea;
+    color: #14532d;
+    font-weight: 700;
+    border: 1px solid #b8c2cc;
+    border-bottom: 2px solid #217346;
+  }
+
+  html[data-theme="excel_grid"].dark .app-desktop-shell table:not(.print-table) thead th {
+    background-color: #132a1e;
+    color: #86efac;
+    font-weight: 700;
+    border: 1px solid #30363d;
+    border-bottom: 2px solid #2ea043;
+  }
+
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell table:not(.print-table) tbody td,
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell table:not(.print-table) tbody th {
+    border: 1px solid #cfd6de;
+    color: #111827;
+  }
+
+  html[data-theme="excel_grid"].dark .app-desktop-shell table:not(.print-table) tbody td,
+  html[data-theme="excel_grid"].dark .app-desktop-shell table:not(.print-table) tbody th {
+    border: 1px solid #283039;
+    color: #e6edf3;
+  }
+
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell table:not(.print-table) tbody tr:nth-child(even) {
+    background-color: #f7faf8;
+  }
+
+  html[data-theme="excel_grid"].dark .app-desktop-shell table:not(.print-table) tbody tr:nth-child(even) {
+    background-color: #131920;
+  }
+
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell table:not(.print-table) tbody tr:hover {
+    background-color: #dff0e6;
+  }
+
+  html[data-theme="excel_grid"].dark .app-desktop-shell table:not(.print-table) tbody tr:hover {
+    background-color: #183424;
+  }
+
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell table:not(.print-table) tfoot td,
+  html[data-theme="excel_grid"]:not(.dark) .app-desktop-shell table:not(.print-table) tfoot th {
+    background-color: #edf7f1;
+    border: 1px solid #b8c2cc;
+    border-top: 2px solid #217346;
+    font-weight: 700;
+  }
+
+  html[data-theme="excel_grid"].dark .app-desktop-shell table:not(.print-table) tfoot td,
+  html[data-theme="excel_grid"].dark .app-desktop-shell table:not(.print-table) tfoot th {
+    background-color: #132a1e;
+    border: 1px solid #30363d;
+    border-top: 2px solid #2ea043;
+    font-weight: 700;
+  }
+}
+
+/* ==========================================================================
+   THEME 4: EXECUTIVE NAVY (الكحلي التنفيذي الرسمي)
+   ========================================================================== */
+html[data-theme="executive_navy"] {
+  --theme-canvas: #eef2f7;
+  --theme-surface: #ffffff;
+  --theme-border: #cbd5e1;
+  --theme-accent: #4338ca;
+  --theme-accent-hover: #3730a3;
+  --theme-accent-soft: #eef2ff;
+  --theme-accent-ink: #312e81;
+}
+
+@media screen {
+  html[data-theme="executive_navy"]:not(.dark) body,
+  html[data-theme="executive_navy"]:not(.dark) .app-desktop-shell {
+    background-color: #eef2f7;
+  }
+
+  html[data-theme="executive_navy"].dark body,
+  html[data-theme="executive_navy"].dark .app-desktop-shell {
+    background-color: #080c16;
+  }
+
+  html[data-theme="executive_navy"] button.bg-emerald-600,
+  html[data-theme="executive_navy"] a.bg-emerald-600 {
+    background-color: #4338ca;
+    border-color: #3730a3;
+    color: #ffffff;
+  }
+
+  html[data-theme="executive_navy"] button.bg-emerald-600:hover,
+  html[data-theme="executive_navy"] a.bg-emerald-600:hover {
+    background-color: #3730a3;
+  }
+
+  html[data-theme="executive_navy"]:not(.dark) .app-desktop-shell aside nav button.bg-emerald-50 {
+    background-color: #e0e7ff;
+    color: #312e81;
+  }
+
+  html[data-theme="executive_navy"].dark .app-desktop-shell aside nav button[class*="bg-emerald"] {
+    background-color: rgba(79, 70, 229, 0.22);
+    color: #a5b4fc;
+  }
+
+  html[data-theme="executive_navy"]:not(.dark) .app-desktop-shell table:not(.print-table) thead th {
+    background-color: #e8edf6;
+    color: #1e293b;
+    border-bottom: 2px solid #94a3b8;
+  }
+}
+
+/* ==========================================================================
+   THEME 5: WARM SAND (النهاري الدافئ المريح للعين)
+   ========================================================================== */
+html[data-theme="warm_sand"] {
+  --font-display: 'Tajawal', 'Cairo', sans-serif;
+  --font-sans: 'Tajawal', 'IBM Plex Sans Arabic', sans-serif;
+  --theme-canvas: #f5f0e6;
+  --theme-surface: #fffdf8;
+  --theme-border: #d6cfc2;
+  --theme-accent: #0f766e;
+  --theme-accent-hover: #115e59;
+  --theme-accent-soft: #f0fdfa;
+  --theme-accent-ink: #134e4a;
+}
+
+@media screen {
+  html[data-theme="warm_sand"]:not(.dark) body,
+  html[data-theme="warm_sand"]:not(.dark) .app-desktop-shell {
+    background-color: #f5f0e6;
+    color: #1c1917;
+  }
+
+  html[data-theme="warm_sand"].dark body,
+  html[data-theme="warm_sand"].dark .app-desktop-shell {
+    background-color: #14120f;
+    color: #f5f5f4;
+  }
+
+  html[data-theme="warm_sand"]:not(.dark) .app-desktop-shell .bg-white {
+    background-color: #fffdf8;
+  }
+
+  html[data-theme="warm_sand"]:not(.dark) .app-desktop-shell .bg-slate-50 {
+    background-color: #f7f3ea;
+  }
+
+  html[data-theme="warm_sand"]:not(.dark) .app-desktop-shell .border-slate-200 {
+    border-color: #dad2c4;
+  }
+
+  html[data-theme="warm_sand"].dark .app-desktop-shell .bg-slate-900 {
+    background-color: #1c1915;
+  }
+
+  html[data-theme="warm_sand"].dark .app-desktop-shell .border-slate-800 {
+    border-color: #312b24;
+  }
+
+  html[data-theme="warm_sand"] button.bg-emerald-600,
+  html[data-theme="warm_sand"] a.bg-emerald-600 {
+    background-color: #0f766e;
+    border-color: #115e59;
+    color: #ffffff;
+  }
+
+  html[data-theme="warm_sand"] button.bg-emerald-600:hover,
+  html[data-theme="warm_sand"] a.bg-emerald-600:hover {
+    background-color: #115e59;
   }
 }
 
@@ -167,4 +729,3 @@
     page-break-inside: avoid !important;
   }
 }
-

@@ -3,16 +3,20 @@ import {
   CheckCircle2,
   Database,
   Download,
+  Eye,
+  EyeOff,
   Globe,
   KeyRound,
   RefreshCw,
   Server,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
+  Trash2,
   Wrench,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { normalizeServerUrl } from '../hooks/useStoreSync';
 import type {
   IntegrityReport,
@@ -20,6 +24,7 @@ import type {
   ServerRuntimeInfo,
   StoreSettings,
 } from '../shared/types';
+import { downloadProtectedArchive } from '../utils/exportUtils';
 import { SearchableSelect } from './ui/SearchableSelect';
 
 export type ServerConfigTab = 'server' | 'database' | 'license' | 'diagnostics';
@@ -27,6 +32,8 @@ export type ServerConfigTab = 'server' | 'database' | 'license' | 'diagnostics';
 interface ServerConfigModalProps {
   open: boolean;
   initialTab?: ServerConfigTab;
+  loginMode?: boolean;
+  authToken?: string;
   onClose: () => void;
   serverUrl: string;
   onChangeServerUrl: (url: string) => void;
@@ -35,11 +42,14 @@ interface ServerConfigModalProps {
   canManageSecurity: boolean;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
   onSaved: (msg: string) => void;
+  onOpenSetupWizard?: (mode: 'empty_only' | 'new_instance_setup') => void;
 }
 
 export function ServerConfigModal({
   open,
   initialTab = 'server',
+  loginMode = false,
+  authToken,
   onClose,
   serverUrl,
   onChangeServerUrl,
@@ -48,8 +58,11 @@ export function ServerConfigModal({
   canManageSecurity,
   apiFetch,
   onSaved,
+  onOpenSetupWizard,
 }: ServerConfigModalProps) {
-  const [tab, setTab] = useState<ServerConfigTab>(initialTab);
+  const [tab, setTab] = useState<ServerConfigTab>(
+    loginMode && initialTab !== 'server' && initialTab !== 'database' ? 'database' : initialTab
+  );
 
   // Tab 1: Server Endpoint & Health
   const [endpointMode, setEndpointMode] = useState<'same_origin' | 'custom'>(
@@ -65,7 +78,7 @@ export function ServerConfigModal({
   } | null>(null);
   const [pinging, setPinging] = useState(false);
 
-  // Tab 2: Database Engine & MySQL Full Control
+  // Tab 2: Database Server Connection & Database Dropdown
   const [dbDriver, setDbDriver] = useState<'sqlite' | 'mysql'>(settings?.dbDriver || 'sqlite');
   const [mysqlForm, setMysqlForm] = useState({
     host: settings?.mysqlConfig.host || '127.0.0.1',
@@ -77,15 +90,17 @@ export function ServerConfigModal({
     connectionLimit: settings?.mysqlConfig.connectionLimit || 10,
     connected: Boolean(settings?.mysqlConfig.connected),
   });
+  const [showMysqlPassword, setShowMysqlPassword] = useState(false);
+  const [availableDatabases, setAvailableDatabases] = useState<string[]>([]);
+  const [fetchingDatabases, setFetchingDatabases] = useState(false);
+  const [databasesServerVersion, setDatabasesServerVersion] = useState<string>('');
   const [adminPinOverride, setAdminPinOverride] = useState('');
   const [dbMsg, setDbMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [testingMysql, setTestingMysql] = useState(false);
   const [provisioningMysql, setProvisioningMysql] = useState(false);
   const [savingDb, setSavingDb] = useState(false);
-  const [schemaText, setSchemaText] = useState('');
-  const [showSchema, setShowSchema] = useState(false);
 
-  // Tab 3: License & Security Control (usable pre-login too via Owner PIN)
+  // Tab 3: License & Security Control
   const [licenseInput, setLicenseInput] = useState('');
   const [generatedKey, setGeneratedKey] = useState('');
   const [licenseMsg, setLicenseMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -96,22 +111,26 @@ export function ServerConfigModal({
   const [loadingInfo, setLoadingInfo] = useState(false);
   const [integrity, setIntegrity] = useState<IntegrityReport | null>(null);
   const [resettingDemo, setResettingDemo] = useState(false);
+  const [downloadingArchive, setDownloadingArchive] = useState<string | null>(null);
 
   const loadRuntimeInfo = useCallback(async () => {
+    if (loginMode || !canManageSecurity) return;
     setLoadingInfo(true);
     try {
       const info = await apiFetch<ServerRuntimeInfo>('/api/server/info');
       setRuntimeInfo(info);
     } catch {
-      // ignore if unreachable server
+      // ignore if unreachable or unauthenticated pre-login
     } finally {
       setLoadingInfo(false);
     }
-  }, [apiFetch]);
+  }, [apiFetch, canManageSecurity, loginMode]);
 
   useEffect(() => {
     if (!open) return;
-    setTab(initialTab);
+    const resolvedTab =
+      loginMode && initialTab !== 'server' && initialTab !== 'database' ? 'database' : initialTab;
+    setTab(resolvedTab);
     setEndpointMode(serverUrl ? 'custom' : 'same_origin');
     if (serverUrl) setCustomUrl(serverUrl);
     if (settings) {
@@ -121,17 +140,45 @@ export function ServerConfigModal({
         host: settings.mysqlConfig.host,
         port: settings.mysqlConfig.port,
         database: settings.mysqlConfig.database,
-        user: settings.mysqlConfig.user,
+        user: settings.mysqlConfig.user || prev.user || 'root',
         ssl: Boolean(settings.mysqlConfig.ssl),
         connectionLimit: settings.mysqlConfig.connectionLimit || 10,
         connected: Boolean(settings.mysqlConfig.connected),
       }));
     }
+    setAvailableDatabases([]);
+    setDatabasesServerVersion('');
+    setShowMysqlPassword(false);
     setDbMsg(null);
     setLicenseMsg(null);
     setPingResult(null);
-    loadRuntimeInfo();
-  }, [open, initialTab, serverUrl, settings, loadRuntimeInfo]);
+    if (!loginMode && canManageSecurity) {
+      loadRuntimeInfo();
+    }
+  }, [open, initialTab, loginMode, canManageSecurity, serverUrl, settings, loadRuntimeInfo]);
+
+  const databaseDropdownOptions = useMemo(() => {
+    if (dbDriver === 'sqlite') {
+      const baseList = availableDatabases.length > 0 ? availableDatabases : ['tajirpro.db'];
+      return baseList.map((name) => ({
+        value: name,
+        label: name,
+        sublabel: 'قاعدة SQLite محلية (ملف مضمن)',
+      }));
+    }
+    const merged = Array.from(
+      new Set(
+        [...availableDatabases, mysqlForm.database].filter((d) => Boolean(d && d.trim()))
+      )
+    );
+    return merged.map((name) => ({
+      value: name,
+      label: name,
+      sublabel: availableDatabases.includes(name)
+        ? 'قاعدة بيانات مكتشفة على السيرفر'
+        : 'القاعدة المسجلة حالياً في الإعدادات',
+    }));
+  }, [dbDriver, availableDatabases, mysqlForm.database]);
 
   if (!open) return null;
 
@@ -194,6 +241,48 @@ export function ServerConfigModal({
     onClose();
   };
 
+  const handleFetchDatabases = async () => {
+    setFetchingDatabases(true);
+    setDbMsg(null);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        driver: 'sqlite' | 'mysql';
+        databases: string[];
+        serverVersion?: string;
+        message: string;
+      }>('/api/database/list-databases', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          dbDriver,
+          host: mysqlForm.host,
+          port: mysqlForm.port,
+          user: mysqlForm.user,
+          password: mysqlForm.password,
+          ssl: mysqlForm.ssl,
+        }),
+      });
+      setAvailableDatabases(res.databases || []);
+      setDatabasesServerVersion(res.serverVersion || '');
+      if (res.driver === 'mysql' && res.databases?.length) {
+        if (!res.databases.includes(mysqlForm.database)) {
+          setMysqlForm((p) => ({ ...p, database: res.databases[0], connected: true }));
+        } else {
+          setMysqlForm((p) => ({ ...p, connected: true }));
+        }
+      }
+      setDbMsg({ ok: res.ok, text: res.message });
+    } catch (err) {
+      setDbMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'تعذر جلب قائمة قواعد البيانات من السيرفر',
+      });
+    } finally {
+      setFetchingDatabases(false);
+    }
+  };
+
   const handleTestMysql = async () => {
     setTestingMysql(true);
     setDbMsg(null);
@@ -242,19 +331,39 @@ export function ServerConfigModal({
     setSavingDb(true);
     setDbMsg(null);
     try {
+      let nextConnected = mysqlForm.connected;
+      if (dbDriver === 'mysql') {
+        const testRes = await apiFetch<{ ok: boolean; message: string }>('/api/database/test-mysql', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify(mysqlForm),
+        });
+        if (!testRes.ok) {
+          setDbMsg({ ok: false, text: testRes.message });
+          return;
+        }
+        nextConnected = true;
+      }
       await apiFetch('/api/database/config', {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
           dbDriver,
-          mysqlConfig: mysqlForm,
+          mysqlConfig: { ...mysqlForm, connected: nextConnected },
         }),
       });
-      setDbMsg({ ok: true, text: 'تم حفظ إعدادات محرك قاعدة البيانات وتعميمها على الخادم بنجاح.' });
-      loadRuntimeInfo();
+      setDbMsg({ ok: true, text: 'تم اعتماد قاعدة البيانات وحفظ إعدادات السيرفر بنجاح.' });
+      if (!loginMode) {
+        loadRuntimeInfo();
+      }
       onSaved(
-        `تم تحديث إعدادات قاعدة البيانات (${dbDriver === 'mysql' ? 'MySQL 8.0' : 'SQLite WAL'})`
+        dbDriver === 'mysql'
+          ? `تم اعتماد قاعدة MySQL (${mysqlForm.database}) وبدء النظام بنجاح`
+          : 'تم اعتماد قاعدة البيانات المحلية (SQLite WAL) بنجاح'
       );
+      if (loginMode) {
+        onClose();
+      }
     } catch (err) {
       setDbMsg({
         ok: false,
@@ -310,23 +419,20 @@ export function ServerConfigModal({
     }
   };
 
-  const handleLoadSchema = async () => {
-    if (showSchema) {
-      setShowSchema(false);
-      return;
-    }
-    const base = serverUrl || '';
-    const res = await fetch(`${base}/api/database/mysql-schema`);
-    if (!res.ok) {
+  const handleDownloadArchive = async (endpointPath: string, filename: string) => {
+    setDownloadingArchive(filename);
+    setDbMsg(null);
+    try {
+      await downloadProtectedArchive(serverUrl, endpointPath, filename, authToken);
+      onSaved(`تم تنزيل حزمة المشروع (${filename}) بنجاح`);
+    } catch (err) {
       setDbMsg({
         ok: false,
-        text: `تعذر تحميل هيكل MySQL SQL (/api/database/mysql-schema -> HTTP ${res.status})`,
+        text: err instanceof Error ? err.message : 'تعذر تنزيل الملف — تأكد من تسجيل الدخول بحساب المالك',
       });
-      return;
+    } finally {
+      setDownloadingArchive(null);
     }
-    const txt = await res.text();
-    setSchemaText(txt);
-    setShowSchema(true);
   };
 
   const handleBackupDownload = async () => {
@@ -377,8 +483,8 @@ export function ServerConfigModal({
           type="password"
           value={adminPinOverride}
           onChange={(e) => setAdminPinOverride(e.target.value)}
-          placeholder="أدخل رمز PIN المالك (الافتراضي 1234) لاعتماد التعديلات الحساسة"
-          className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 font-mono-num text-xs dark:border-amber-800 dark:bg-slate-950"
+          placeholder="أدخل رمز PIN المالك لاعتماد التعديلات الحساسة"
+          className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 font-mono-num text-xs text-slate-900 dark:border-amber-800 dark:bg-slate-950 dark:text-slate-100"
         />
       </div>
     ) : null;
@@ -391,10 +497,16 @@ export function ServerConfigModal({
           <div>
             <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Server className="h-4 w-4 text-emerald-600" />
-              <span>التحكم الكامل في الخادم وقواعد البيانات والترخيص</span>
+              <span>
+                {loginMode
+                  ? 'التحكم في سيرفر قاعدة البيانات وبدء النظام'
+                  : 'التحكم الكامل في الخادم وقواعد البيانات والترخيص'}
+              </span>
             </h3>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              إدارة عنوان الخادم (محلي / شبكة LAN / سحابي)، محرك SQLite أو MySQL 8.0، وتفعيل التراخيص المشفرة
+              {loginMode
+                ? 'استعرض وعدّل بيانات الاتصال بسيرفر قاعدة البيانات واختر القاعدة المطلوبة من القائمة المنسدلة لبدء النظام.'
+                : 'إدارة عنوان الخادم (محلي / شبكة LAN / سحابي)، محرك SQLite أو MySQL 8.0، وتفعيل التراخيص المشفرة'}
             </p>
           </div>
           <button
@@ -410,6 +522,18 @@ export function ServerConfigModal({
         <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-slate-800 text-xs">
           <button
             type="button"
+            onClick={() => setTab('database')}
+            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              tab === 'database'
+                ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+            }`}
+          >
+            <Database className="h-3.5 w-3.5 text-emerald-600" />
+            <span>سيرفر قاعدة البيانات (SQLite / MySQL)</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('server')}
             className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
               tab === 'server'
@@ -420,42 +544,34 @@ export function ServerConfigModal({
             <Globe className="h-3.5 w-3.5 text-emerald-600" />
             <span>عنوان الخادم والربط</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setTab('database')}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              tab === 'database'
-                ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
-                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
-            }`}
-          >
-            <Database className="h-3.5 w-3.5 text-emerald-600" />
-            <span>قواعد البيانات (SQLite / MySQL)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('license')}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              tab === 'license'
-                ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
-                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-            <span>الترخيص والتشفير</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('diagnostics')}
-            className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              tab === 'diagnostics'
-                ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
-                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
-            }`}
-          >
-            <Activity className="h-3.5 w-3.5 text-emerald-600" />
-            <span>التشخيص والصيانة</span>
-          </button>
+          {!loginMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => setTab('license')}
+                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  tab === 'license'
+                    ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                <span>الترخيص والتشفير</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('diagnostics')}
+                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  tab === 'diagnostics'
+                    ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5 text-emerald-600" />
+                <span>التشخيص والصيانة</span>
+              </button>
+            </>
+          )}
         </div>
 
         {/* Tab 1: Server Endpoint & Health */}
@@ -486,16 +602,16 @@ export function ServerConfigModal({
 
             {endpointMode === 'custom' && (
               <div>
-                <label className="block font-medium mb-1">عنوان الخادم (HTTP/HTTPS URL)</label>
+                <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">عنوان الخادم (HTTP/HTTPS URL)</label>
                 <input
                   dir="ltr"
                   type="url"
                   value={customUrl}
                   onChange={(e) => setCustomUrl(e.target.value)}
                   placeholder="http://192.168.1.10:3000"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                   يتم استخدام نفس العنوان تلقائياً لمزامنة المخزون اللحظية عبر WebSocket.
                 </p>
               </div>
@@ -535,16 +651,22 @@ export function ServerConfigModal({
           </div>
         )}
 
-        {/* Tab 2: Database Engine & Full MySQL Control */}
+        {/* Tab 2: Database Server Connection & Database Selection Dropdown */}
         {tab === 'database' && (
           <form onSubmit={handleSaveDatabaseConfig} className="space-y-4 text-xs">
             {renderAdminPinPrompt()}
 
             <div>
-              <label className="block font-semibold mb-1.5">محرك قاعدة البيانات النشط</label>
+              <label className="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                محرك قاعدة البيانات النشط
+              </label>
               <SearchableSelect
                 value={dbDriver}
-                onChange={(val) => setDbDriver(val as 'sqlite' | 'mysql')}
+                onChange={(val) => {
+                  setDbDriver(val as 'sqlite' | 'mysql');
+                  setAvailableDatabases([]);
+                  setDbMsg(null);
+                }}
                 options={[
                   {
                     value: 'sqlite',
@@ -560,124 +682,180 @@ export function ServerConfigModal({
               />
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
-              <div className="sm:col-span-2 font-bold text-slate-800 dark:text-slate-200">
-                إعدادات اتصال خادم MySQL 8.0
-              </div>
+            {dbDriver === 'mysql' ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 font-bold text-slate-800 dark:text-slate-200">
+                  <span>بيانات الاتصال بسيرفر MySQL</span>
+                  {databasesServerVersion && (
+                    <span className="font-mono-num text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                      إصدار السيرفر: {databasesServerVersion}
+                    </span>
+                  )}
+                </div>
 
-              <div>
-                <label className="block font-medium mb-1">المضيف (Host / IP)</label>
-                <input
-                  dir="ltr"
-                  value={mysqlForm.host}
-                  onChange={(e) => setMysqlForm({ ...mysqlForm, host: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">المضيف (Host / IP)</label>
+                  <input
+                    dir="ltr"
+                    value={mysqlForm.host}
+                    onChange={(e) => setMysqlForm({ ...mysqlForm, host: e.target.value })}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">المنفذ (Port)</label>
+                  <input
+                    dir="ltr"
+                    type="number"
+                    value={mysqlForm.port}
+                    onChange={(e) => setMysqlForm({ ...mysqlForm, port: Number(e.target.value) })}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">اسم المستخدم (User)</label>
+                  <input
+                    dir="ltr"
+                    value={mysqlForm.user}
+                    onChange={(e) => setMysqlForm({ ...mysqlForm, user: e.target.value })}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">كلمة المرور (Password)</label>
+                  <div className="relative">
+                    <input
+                      dir="ltr"
+                      type={showMysqlPassword ? 'text' : 'password'}
+                      value={mysqlForm.password}
+                      onChange={(e) => setMysqlForm({ ...mysqlForm, password: e.target.value })}
+                      placeholder="••••••••"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 pl-9 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowMysqlPassword((s) => !s)}
+                      className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      title={showMysqlPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                    >
+                      {showMysqlPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="font-semibold text-slate-700 dark:text-slate-200">
+                      اختيار قاعدة البيانات من السيرفر
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleFetchDatabases}
+                      disabled={fetchingDatabases}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${fetchingDatabases ? 'animate-spin' : ''}`} />
+                      <span>{fetchingDatabases ? 'جاري جلب القواعد...' : 'جلب قواعد البيانات المتاحة'}</span>
+                    </button>
+                  </div>
+                  <SearchableSelect
+                    value={mysqlForm.database}
+                    onChange={(val) => setMysqlForm({ ...mysqlForm, database: val })}
+                    options={databaseDropdownOptions}
+                    placeholder="اختر قاعدة البيانات من القائمة..."
+                    searchPlaceholder="ابحث باسم قاعدة البيانات..."
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">حد الاتصالات (Pool Limit)</label>
+                  <input
+                    dir="ltr"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={mysqlForm.connectionLimit}
+                    onChange={(e) =>
+                      setMysqlForm({ ...mysqlForm, connectionLimit: Number(e.target.value) || 10 })
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 pt-5 cursor-pointer text-slate-700 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={mysqlForm.ssl}
+                    onChange={(e) => setMysqlForm({ ...mysqlForm, ssl: e.target.checked })}
+                    className="h-4 w-4 accent-emerald-600"
+                  />
+                  <span className="font-medium">تفعيل اتصال مشفر SSL/TLS</span>
+                </label>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-800 dark:text-slate-200">
+                    اختيار قاعدة البيانات المحلية (SQLite)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleFetchDatabases}
+                    disabled={fetchingDatabases}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${fetchingDatabases ? 'animate-spin' : ''}`} />
+                    <span>{fetchingDatabases ? 'جاري التحديث...' : 'تحديث قائمة القواعد المحلية'}</span>
+                  </button>
+                </div>
+                <SearchableSelect
+                  value={databaseDropdownOptions[0]?.value || 'tajirpro.db'}
+                  onChange={() => {}}
+                  options={databaseDropdownOptions}
+                  placeholder="اختر قاعدة البيانات المحلية..."
                 />
               </div>
-
-              <div>
-                <label className="block font-medium mb-1">المنفذ (Port)</label>
-                <input
-                  dir="ltr"
-                  type="number"
-                  value={mysqlForm.port}
-                  onChange={(e) => setMysqlForm({ ...mysqlForm, port: Number(e.target.value) })}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
-                />
-              </div>
-
-              <div>
-                <label className="block font-medium mb-1">اسم قاعدة البيانات</label>
-                <input
-                  dir="ltr"
-                  value={mysqlForm.database}
-                  onChange={(e) => setMysqlForm({ ...mysqlForm, database: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
-                />
-              </div>
-
-              <div>
-                <label className="block font-medium mb-1">اسم المستخدم (User)</label>
-                <input
-                  dir="ltr"
-                  value={mysqlForm.user}
-                  onChange={(e) => setMysqlForm({ ...mysqlForm, user: e.target.value })}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
-                />
-              </div>
-
-              <div>
-                <label className="block font-medium mb-1">كلمة المرور (Password)</label>
-                <input
-                  dir="ltr"
-                  type="password"
-                  value={mysqlForm.password}
-                  onChange={(e) => setMysqlForm({ ...mysqlForm, password: e.target.value })}
-                  placeholder="••••••••"
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
-                />
-              </div>
-
-              <div>
-                <label className="block font-medium mb-1">حد الاتصالات (Pool Limit)</label>
-                <input
-                  dir="ltr"
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={mysqlForm.connectionLimit}
-                  onChange={(e) =>
-                    setMysqlForm({ ...mysqlForm, connectionLimit: Number(e.target.value) || 10 })
-                  }
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono-num dark:border-slate-700 dark:bg-slate-900"
-                />
-              </div>
-
-              <label className="sm:col-span-2 flex items-center gap-2 pt-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={mysqlForm.ssl}
-                  onChange={(e) => setMysqlForm({ ...mysqlForm, ssl: e.target.checked })}
-                  className="h-4 w-4 accent-emerald-600"
-                />
-                <span className="font-medium">تفعيل اتصال مشفر SSL/TLS لخادم MySQL السحابي</span>
-              </label>
-            </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleTestMysql}
-                disabled={testingMysql}
-                className="rounded-lg border border-slate-200 px-3.5 py-2 font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                {testingMysql ? 'جاري الاختبار...' : 'اختبار الاتصال بـ MySQL'}
-              </button>
+              {dbDriver === 'mysql' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleTestMysql}
+                    disabled={testingMysql}
+                    className="rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    {testingMysql ? 'جاري الاختبار...' : 'اختبار الاتصال بالسيرفر'}
+                  </button>
 
-              <button
-                type="button"
-                onClick={handleProvisionMysql}
-                disabled={provisioningMysql}
-                className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300 whitespace-nowrap shrink-0"
-              >
-                <Wrench className="h-3.5 w-3.5" />
-                <span>{provisioningMysql ? 'جاري التهيئة...' : 'إنشاء الجداول تلقائياً في MySQL'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleLoadSchema}
-                className="rounded-lg border border-slate-200 px-3.5 py-2 font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                {showSchema ? 'إخفاء كود SQL' : 'معاينة هيكل MySQL SQL'}
-              </button>
+                  {!loginMode && (
+                    <button
+                      type="button"
+                      onClick={handleProvisionMysql}
+                      disabled={provisioningMysql}
+                      className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300 dark:hover:bg-emerald-950/50 whitespace-nowrap shrink-0"
+                    >
+                      <Wrench className="h-3.5 w-3.5" />
+                      <span>{provisioningMysql ? 'جاري التهيئة...' : 'تهيئة قاعدة البيانات المختارة'}</span>
+                    </button>
+                  )}
+                </>
+              )}
 
               <button
                 type="submit"
                 disabled={savingDb}
                 className="mr-auto rounded-lg bg-emerald-600 px-5 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                {savingDb ? 'جاري الحفظ...' : 'حفظ واعتماد إعدادات القاعدة'}
+                {savingDb
+                  ? 'جاري الاعتماد...'
+                  : loginMode
+                    ? 'اعتماد قاعدة البيانات وبدء النظام'
+                    : 'حفظ واعتماد إعدادات القاعدة'}
               </button>
             </div>
 
@@ -692,20 +870,11 @@ export function ServerConfigModal({
                 {dbMsg.text}
               </div>
             )}
-
-            {showSchema && (
-              <pre
-                dir="ltr"
-                className="max-h-56 overflow-auto rounded-lg bg-slate-950 p-3 font-mono-num text-[11px] text-emerald-300"
-              >
-                {schemaText}
-              </pre>
-            )}
           </form>
         )}
 
         {/* Tab 3: Cryptographic License & Security Control */}
-        {tab === 'license' && (
+        {!loginMode && tab === 'license' && (
           <div className="space-y-4 text-xs">
             {renderAdminPinPrompt()}
 
@@ -749,7 +918,7 @@ export function ServerConfigModal({
               <button
                 type="button"
                 onClick={() => handleIssueDemoLicense('pro')}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 font-semibold hover:bg-slate-50 dark:border-slate-700 whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
                 <KeyRound className="h-3.5 w-3.5 text-emerald-600" />
                 <span>توليد مفتاح PRO (5 أجهزة)</span>
@@ -757,7 +926,7 @@ export function ServerConfigModal({
               <button
                 type="button"
                 onClick={() => handleIssueDemoLicense('enterprise')}
-                className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300 whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300 dark:hover:bg-emerald-950/50 whitespace-nowrap shrink-0"
               >
                 <KeyRound className="h-3.5 w-3.5" />
                 <span>توليد مفتاح Enterprise (25 جهاز)</span>
@@ -765,7 +934,7 @@ export function ServerConfigModal({
               <button
                 type="button"
                 onClick={handleCheckIntegrity}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 font-semibold hover:bg-slate-50 dark:border-slate-700 whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
                 <span>فحص سلسلة الفواتير SHA-256</span>
@@ -782,7 +951,7 @@ export function ServerConfigModal({
                 value={licenseInput}
                 onChange={(e) => setLicenseInput(e.target.value)}
                 placeholder={generatedKey || 'TP1....'}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono-num text-xs dark:border-slate-700 dark:bg-slate-950"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono-num text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
               <button
                 type="submit"
@@ -819,7 +988,7 @@ export function ServerConfigModal({
         )}
 
         {/* Tab 4: Runtime Diagnostics & Maintenance */}
-        {tab === 'diagnostics' && (
+        {!loginMode && tab === 'diagnostics' && (
           <div className="space-y-4 text-xs">
             {renderAdminPinPrompt()}
 
@@ -872,7 +1041,7 @@ export function ServerConfigModal({
               <button
                 type="button"
                 onClick={loadRuntimeInfo}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 font-semibold hover:bg-slate-50 dark:border-slate-700 whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingInfo ? 'animate-spin' : ''}`} />
                 <span>تحديث القراءات</span>
@@ -881,7 +1050,7 @@ export function ServerConfigModal({
               <button
                 type="button"
                 onClick={handleCheckIntegrity}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 font-semibold hover:bg-slate-50 dark:border-slate-700 whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
                 <span>فحص سلامة سلسلة الفواتير (SHA-256)</span>
@@ -905,35 +1074,75 @@ export function ServerConfigModal({
                 <RefreshCw className={`h-3.5 w-3.5 ${resettingDemo ? 'animate-spin' : ''}`} />
                 <span>استعادة البيانات التجريبية</span>
               </button>
+
+              {onOpenSetupWizard && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenSetupWizard('empty_only');
+                    }}
+                    className="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 font-semibold text-rose-800 hover:bg-rose-100 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300 whitespace-nowrap shrink-0"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>مسح البيانات (نسخة فارغة)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenSetupWizard('new_instance_setup');
+                    }}
+                    className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>معالج إنشاء نسخة جديدة</span>
+                  </button>
+                </>
+              )}
             </div>
 
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 dark:border-emerald-900/50 dark:bg-emerald-950/20 space-y-2.5">
-              <div className="font-bold text-slate-900 dark:text-white">
-                تنزيل حزمة المشروع للتشغيل التلقائي محلياً أو النشر على Vercel
+            {canManageSecurity && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 dark:border-emerald-900/50 dark:bg-emerald-950/20 space-y-2.5">
+                <div className="font-bold text-slate-900 dark:text-white">
+                  تنزيل حزمة المشروع للتشغيل التلقائي محلياً أو النشر على Vercel (مصرح للمالك فقط)
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                  بعد فك الضغط، انقر نقراً مزدوجاً على <span dir="ltr" className="font-mono-num font-bold">START-WINDOWS.bat</span> أو{' '}
+                  <span dir="ltr" className="font-mono-num font-bold">START-MAC-LINUX.command</span> ليتم تثبيت الحزم وتشغيل الخادم وفتح المتصفح تلقائياً.
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(downloadingArchive)}
+                    onClick={() => handleDownloadArchive('/api/download/full-project.zip', 'tajirpro-full-project.zip')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>تنزيل المشروع الكامل للتشغيل التلقائي (ZIP)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(downloadingArchive)}
+                    onClick={() => handleDownloadArchive('/api/download/nuxt-project.zip', 'tajirpro-nuxt-prisma-mysql.zip')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>تنزيل نسخة Nuxt + Prisma + MySQL لـ Vercel (ZIP)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(downloadingArchive)}
+                    onClick={() => handleDownloadArchive('/api/download/windows7-project.zip', 'tajirpro-windows7.zip')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5 text-sky-600" />
+                    <span>نسخة Windows 7 (Node 12/13) (ZIP)</span>
+                  </button>
+                </div>
               </div>
-              <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                بعد فك الضغط، انقر نقراً مزدوجاً على <span dir="ltr" className="font-mono-num font-bold">START-WINDOWS.bat</span> أو{' '}
-                <span dir="ltr" className="font-mono-num font-bold">START-MAC-LINUX.command</span> ليتم تثبيت الحزم وتشغيل الخادم وفتح المتصفح تلقائياً.
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={`${serverUrl ? serverUrl.replace(/\/+$/, '') : ''}/api/download/full-project.zip`}
-                  download="tajirpro-full-project.zip"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>تنزيل المشروع الكامل للتشغيل التلقائي (ZIP)</span>
-                </a>
-                <a
-                  href={`${serverUrl ? serverUrl.replace(/\/+$/, '') : ''}/api/download/nuxt-project.zip`}
-                  download="tajirpro-nuxt-prisma-mysql.zip"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
-                >
-                  <Download className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>تنزيل نسخة Nuxt + Prisma + MySQL لـ Vercel (ZIP)</span>
-                </a>
-              </div>
-            </div>
+            )}
 
             {integrity && (
               <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 font-semibold text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">

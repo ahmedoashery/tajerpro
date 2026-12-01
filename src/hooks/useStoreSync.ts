@@ -10,7 +10,6 @@ import type {
 import { formatNum, getEffectivePermissions } from '../utils/formatters';
 
 const SERVER_URL_STORAGE_KEY = 'tajirpro_server_url';
-const AUTH_TOKEN_STORAGE_KEY = 'tajirpro_auth_token';
 
 export function normalizeServerUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
@@ -32,28 +31,26 @@ function getInitialServerUrl(): string {
   return envDefault ? normalizeServerUrl(String(envDefault)) : '';
 }
 
-function getInitialAuthToken(): string {
-  try {
-    return sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
 function buildApiUrl(base: string, path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
   if (!base) return path;
   return `${base}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
-function buildWsUrl(base: string): string {
+function buildWsUrl(base: string, token?: string): string {
+  let url = '';
   if (base) {
     const parsed = new URL(base);
     const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${wsProto}//${parsed.host}/ws`;
+    url = `${wsProto}//${parsed.host}/ws`;
+  } else {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    url = `${protocol}//${window.location.host}/ws`;
   }
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/ws`;
+  if (token) {
+    return `${url}?token=${encodeURIComponent(token)}`;
+  }
+  return url;
 }
 
 function buildAlertFromProduct(p: Product, createdAt?: string): StoreNotification | null {
@@ -92,14 +89,17 @@ function buildAlertFromProduct(p: Product, createdAt?: string): StoreNotificatio
 
 export function useStoreSync() {
   const [serverUrl, setServerUrlState] = useState<string>(getInitialServerUrl);
-  const [authToken, setAuthTokenState] = useState<string>(getInitialAuthToken);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => Boolean(getInitialAuthToken()));
+  const [authToken, setAuthTokenState] = useState<string>('');
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [snapshot, setSnapshot] = useState<BootstrapSnapshot | null>(null);
   const [currentUser, setCurrentUser] = useState<StaffUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
-  const [liveToast, setLiveToast] = useState<string | null>(null);
+  const [liveToast, setLiveToast] = useState<{
+    message: string;
+    variant: 'success' | 'error' | 'info';
+  } | null>(null);
   const [urgentAlert, setUrgentAlert] = useState<StoreNotification | null>(null);
   const [notifications, setNotifications] = useState<StoreNotification[]>([]);
   const [reportDigests, setReportDigests] = useState<ScheduledReportDigest[]>([]);
@@ -130,22 +130,27 @@ export function useStoreSync() {
   }, []);
 
   const persistAuthToken = useCallback((token: string) => {
-    try {
-      if (token) sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
-      else sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-    } catch {
-      // Ignore storage error
-    }
     authTokenRef.current = token;
     setAuthTokenState(token);
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setLiveToast(msg);
+  const showToast = useCallback(
+    (msg: string, variant: 'success' | 'error' | 'info' = 'success') => {
+      setLiveToast({ message: msg, variant });
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(
+        () => {
+          setLiveToast(null);
+        },
+        variant === 'error' ? 5200 : 4000
+      );
+    },
+    []
+  );
+
+  const dismissToast = useCallback(() => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => {
-      setLiveToast(null);
-    }, 3800);
+    setLiveToast(null);
   }, []);
 
   const triggerUrgentAlert = useCallback((notif: StoreNotification) => {
@@ -177,7 +182,10 @@ export function useStoreSync() {
     try {
       const token = authTokenRef.current;
       const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
-      const res = await fetch(buildApiUrl(serverUrlRef.current, '/api/bootstrap'), { headers });
+      const res = await fetch(buildApiUrl(serverUrlRef.current, '/api/bootstrap'), {
+        headers,
+        credentials: 'include',
+      });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
         throw new Error(
@@ -246,12 +254,19 @@ export function useStoreSync() {
 
     const connect = () => {
       if (closedByUnmount) return;
-      ws = new WebSocket(buildWsUrl(serverUrl));
+      ws = new WebSocket(buildWsUrl(serverUrl, authTokenRef.current));
 
       ws.onopen = () => {
         everConnected = true;
         consecutiveFailures = 0;
         setWsConnected(true);
+        if (authTokenRef.current) {
+          try {
+            ws?.send(JSON.stringify({ type: 'auth', token: authTokenRef.current }));
+          } catch {
+            // ignore frame write error
+          }
+        }
       };
 
       ws.onclose = () => {
@@ -378,7 +393,7 @@ export function useStoreSync() {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [serverUrl, isServerlessHost, refreshBootstrap, showToast, triggerUrgentAlert]);
+  }, [serverUrl, isAuthenticated, isServerlessHost, refreshBootstrap, showToast, triggerUrgentAlert]);
 
   const markNotificationRead = useCallback((id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
@@ -413,7 +428,11 @@ export function useStoreSync() {
       }
       const method = (options?.method || 'GET').toUpperCase();
       const requestUrl = buildApiUrl(serverUrlRef.current, url);
-      const res = await fetch(requestUrl, { ...options, headers });
+      const res = await fetch(requestUrl, {
+        credentials: 'include',
+        ...options,
+        headers,
+      });
       const contentType = res.headers.get('content-type') || '';
       const isJson = contentType.includes('application/json');
       const data = isJson
@@ -464,6 +483,23 @@ export function useStoreSync() {
       return res.user;
     },
     [apiFetch, persistAuthToken, refreshBootstrap, showToast]
+  );
+
+  const applyNewAuthSession = useCallback(
+    (user: StaffUser, token: string, nextSnapshot?: BootstrapSnapshot) => {
+      persistAuthToken(token);
+      currentUserIdRef.current = user.id;
+      setCurrentUser(user);
+      setIsAuthenticated(true);
+      if (nextSnapshot) {
+        setSnapshot(nextSnapshot);
+        syncInitialNotifications(nextSnapshot.products || []);
+        setReportDigests(nextSnapshot.reportDigests || []);
+        const eff = getEffectivePermissions(user, nextSnapshot.rolePermissions);
+        canViewReportsRef.current = Boolean(eff.view_reports);
+      }
+    },
+    [persistAuthToken, syncInitialNotifications]
   );
 
   const logoutSession = useCallback(async () => {
@@ -534,9 +570,11 @@ export function useStoreSync() {
     markAllDigestsRead,
     dismissUrgentAlert,
     showToast,
+    dismissToast,
     refreshBootstrap,
     apiFetch,
     loginWithPin,
+    applyNewAuthSession,
     logoutSession,
   };
 }

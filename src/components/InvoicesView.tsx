@@ -1,4 +1,8 @@
 import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Copy,
   Eye,
   FileSpreadsheet,
@@ -14,14 +18,16 @@ import {
   Table2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePrint } from '../context/PrintContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
+import { useSectionPrefs } from '../hooks/useSectionPrefs';
 import type {
   Customer,
   Invoice,
   InvoiceStatus,
+  PaymentMethod,
   Product,
   StaffUser,
   StoreSettings,
@@ -48,6 +54,8 @@ import {
   InfiniteTableFooter,
   useExcelTableFilter,
 } from './ui/ExcelColumnFilter';
+import { type ContextMenuItem, RowContextMenu, type RowContextMenuState } from './ui/RowContextMenu';
+import { ViewCustomizerBar } from './ui/ViewCustomizerBar';
 
 interface InvoicesViewProps {
   invoices: Invoice[];
@@ -75,6 +83,12 @@ function getStatusTextClass(status: InvoiceStatus): string {
   return 'text-rose-600 dark:text-rose-400';
 }
 
+const INVOICE_SECTIONS = [
+  { id: 'header_banner', label: 'بطاقة التوضيح والأمان', defaultVisible: true },
+  { id: 'kpis_strip', label: 'شريط مؤشرات الفواتير', defaultVisible: true },
+  { id: 'filters_bar', label: 'شريط البحث والفلاتر', defaultVisible: true },
+];
+
 export function InvoicesView({
   invoices,
   allProducts,
@@ -95,9 +109,19 @@ export function InvoicesView({
     exportDocumentAsPng,
     exporting,
   } = usePrint();
+  const { isVisible, toggleSection, showAll, resetSections } = useSectionPrefs(
+    'invoices',
+    INVOICE_SECTIONS
+  );
+  const listScrollRef = useRef<HTMLDivElement>(null);
+
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 220);
   const [statusFilter, setStatusFilter] = useState<'all' | InvoiceStatus>('all');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<'all' | PaymentMethod>('all');
+  const [customerFilter, setCustomerFilter] = useState<string>('all');
+  const [minTotal, setMinTotal] = useState('');
+  const [maxTotal, setMaxTotal] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [selectedId, setSelectedId] = useState<string>(invoices[0]?.id || '');
@@ -107,14 +131,24 @@ export function InvoicesView({
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [rowContextMenu, setRowContextMenu] = useState<RowContextMenuState<Invoice> | null>(null);
 
   const productMap = useMemo(() => new Map(allProducts.map((p) => [p.id, p])), [allProducts]);
   const customerMap = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
 
   const baseFiltered = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();
+    const minVal = minTotal !== '' ? Number(minTotal) : null;
+    const maxVal = maxTotal !== '' ? Number(maxTotal) : null;
     return invoices.filter((inv) => {
       if (statusFilter !== 'all' && inv.status !== statusFilter) return false;
+      if (paymentMethodFilter !== 'all' && inv.paymentMethod !== paymentMethodFilter) return false;
+      if (customerFilter === '__walkin__' && inv.customerId) return false;
+      if (customerFilter !== 'all' && customerFilter !== '__walkin__' && inv.customerId !== customerFilter) {
+        return false;
+      }
+      if (minVal !== null && Number.isFinite(minVal) && inv.grandTotal < minVal) return false;
+      if (maxVal !== null && Number.isFinite(maxVal) && inv.grandTotal > maxVal) return false;
       const createdYmd = inv.createdAt.slice(0, 10);
       if (dateFrom && createdYmd < dateFrom) return false;
       if (dateTo && createdYmd > dateTo) return false;
@@ -126,7 +160,17 @@ export function InvoicesView({
         inv.paymentRef.toLowerCase().includes(q)
       );
     });
-  }, [invoices, debouncedSearch, statusFilter, dateFrom, dateTo]);
+  }, [
+    invoices,
+    debouncedSearch,
+    statusFilter,
+    paymentMethodFilter,
+    customerFilter,
+    minTotal,
+    maxTotal,
+    dateFrom,
+    dateTo,
+  ]);
 
   const excelColumns: ExcelColumnDef<Invoice>[] = useMemo(
     () => [
@@ -169,8 +213,9 @@ export function InvoicesView({
 
   const { visibleItems, visibleCount, totalCount, hasMore, loadMore, sentinelRef } =
     useInfiniteScroll(excel.filteredRows, {
-      batchSize: 15,
-      resetKey: `${debouncedSearch}-${statusFilter}-${dateFrom}-${dateTo}-${excel.activeFilterKeys.join(',')}-${excel.sortState.columnKey}-${excel.sortState.direction}`,
+      batchSize: 18,
+      rootRef: listScrollRef,
+      resetKey: `${debouncedSearch}-${statusFilter}-${paymentMethodFilter}-${customerFilter}-${minTotal}-${maxTotal}-${dateFrom}-${dateTo}-${viewMode}-${excel.activeFilterKeys.join(',')}-${excel.sortState.columnKey}-${excel.sortState.direction}`,
     });
 
   useEffect(() => {
@@ -183,11 +228,49 @@ export function InvoicesView({
 
   const selectedInvoice = useMemo(
     () =>
+      excel.filteredRows.find((i) => i.id === selectedId) ||
       invoices.find((i) => i.id === selectedId) ||
       excel.filteredRows[0] ||
       null,
     [invoices, selectedId, excel.filteredRows]
   );
+
+  const selectedIndex = useMemo(
+    () => (selectedInvoice ? excel.filteredRows.findIndex((i) => i.id === selectedInvoice.id) : -1),
+    [excel.filteredRows, selectedInvoice]
+  );
+
+  const filteredSummary = useMemo(() => {
+    const rows = excel.filteredRows;
+    const totalSales = Number(rows.reduce((s, r) => s + Number(r.grandTotal || 0), 0).toFixed(2));
+    const totalReturns = Number(rows.reduce((s, r) => s + Number(r.returnedTotal || 0), 0).toFixed(2));
+    const totalProfit = Number(
+      rows.reduce((s, r) => s + (r.status === 'returned' ? 0 : Number(r.totalProfit || 0)), 0).toFixed(2)
+    );
+    return { count: rows.length, totalSales, totalReturns, totalProfit };
+  }, [excel.filteredRows]);
+
+  const hasAnyFilter =
+    Boolean(search) ||
+    statusFilter !== 'all' ||
+    paymentMethodFilter !== 'all' ||
+    customerFilter !== 'all' ||
+    Boolean(minTotal) ||
+    Boolean(maxTotal) ||
+    Boolean(dateFrom) ||
+    Boolean(dateTo);
+
+  const resetAllFilters = () => {
+    setSearch('');
+    setStatusFilter('all');
+    setPaymentMethodFilter('all');
+    setCustomerFilter('all');
+    setMinTotal('');
+    setMaxTotal('');
+    setDateFrom('');
+    setDateTo('');
+    excel.clearAllFilters();
+  };
 
   const selectedCustomer = selectedInvoice?.customerId
     ? customerMap.get(selectedInvoice.customerId)
@@ -225,80 +308,184 @@ export function InvoicesView({
 
   return (
     <div className="space-y-4">
-      {/* Explanation Header */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-0.5">
-            <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-              أرشيف الفواتير — عرض Master-Detail والمرتجعات الجزئية والاستبدال
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              اختر أي فاتورة لعرض بنودها وأرباحها التاريخية وتنفيذ مرتجع كلي أو جزئي أو استبدال أصناف مع الحفاظ على دقة الخزائن والمخزون.
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-            <ShieldCheck className="h-4 w-4" />
-            <span>سلسلة توثيق SHA-256 ضد التلاعب</span>
+      {/* Explanation Header + Customizer */}
+      {isVisible('header_banner') ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                إدارة الفواتير والأرباح — عرض Master-Detail والمرتجعات الجزئية والاستبدال
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                تصفح الفواتير بالأزرار أو الفلاتر المتقدمة واعرض بنودها وأرباحها التاريخية أو نفذ مرتجعاً كلياً أو جزئياً.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <ViewCustomizerBar
+                sections={INVOICE_SECTIONS}
+                isVisible={isVisible}
+                onToggle={toggleSection}
+                onShowAll={showAll}
+                onReset={resetSections}
+              />
+              <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                <ShieldCheck className="h-4 w-4" />
+                <span>سلسلة توثيق SHA-256</span>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-
-      {/* Filters Toolbar */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <div className="relative flex-1 min-w-[220px] max-w-md">
-          <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث فوري برقم الفاتورة، العميل، الكاشير، أو المرجع..."
-            className="w-full min-h-[44px] rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-8 text-sm focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">إدارة الفواتير والأرباح</h2>
+          <ViewCustomizerBar
+            sections={INVOICE_SECTIONS}
+            isVisible={isVisible}
+            onToggle={toggleSection}
+            onShowAll={showAll}
+            onReset={resetSections}
           />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-              aria-label="مسح البحث"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+        </div>
+      )}
+
+      {/* KPI Strip */}
+      {isVisible('kpis_strip') && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+            <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">عدد الفواتير المطابقة</div>
+            <div className="mt-1 font-mono-num text-base font-extrabold text-slate-900 dark:text-white">
+              {formatNum(filteredSummary.count)} فاتورة
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+            <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">إجمالي صافي المبيعات</div>
+            <div className="mt-1 font-mono-num text-base font-extrabold text-emerald-700 dark:text-emerald-400">
+              {formatEGP(filteredSummary.totalSales)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+            <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">إجمالي المرتجعات</div>
+            <div className="mt-1 font-mono-num text-base font-extrabold text-amber-700 dark:text-amber-400">
+              {formatEGP(filteredSummary.totalReturns)}
+            </div>
+          </div>
+          {canViewProfits && (
+            <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">صافي الأرباح المحفوظة</div>
+              <div className="mt-1 font-mono-num text-base font-extrabold text-emerald-700 dark:text-emerald-400">
+                +{formatEGP(filteredSummary.totalProfit)}
+              </div>
+            </div>
           )}
         </div>
+      )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 min-h-[40px] text-xs dark:border-slate-700 dark:bg-slate-950">
-            <span className="text-slate-500">من</span>
+      {/* Filters Toolbar */}
+      {isVisible('filters_bar') && (
+      <div className="no-print space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
+          <div className="relative sm:col-span-2">
+            <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="bg-transparent font-mono-num text-xs focus:outline-none"
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="بحث برقم الفاتورة، العميل، الكاشير، أو المرجع..."
+              className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-8 text-xs font-medium text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
-            <span className="text-slate-400">—</span>
-            <span className="text-slate-500">إلى</span>
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="bg-transparent font-mono-num text-xs focus:outline-none"
-            />
-            {(dateFrom || dateTo) && (
+            {search && (
               <button
                 type="button"
-                onClick={() => {
-                  setDateFrom('');
-                  setDateTo('');
-                }}
-                className="text-slate-400 hover:text-rose-600"
-                title="مسح نطاق التاريخ"
+                onClick={() => setSearch('')}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label="مسح البحث"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+          <select
+            value={paymentMethodFilter}
+            onChange={(e) => setPaymentMethodFilter(e.target.value as 'all' | PaymentMethod)}
+            className="min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          >
+            <option value="all">كل طرق الدفع</option>
+            <option value="cash">نقدي (كاش)</option>
+            <option value="instapay">إنستا باي</option>
+            <option value="vodafone_cash">فودافون كاش</option>
+            <option value="card">فيزا / ماكينة</option>
+            <option value="credit">آجل</option>
+            <option value="split">دفع مقسم</option>
+          </select>
+
+          <select
+            value={customerFilter}
+            onChange={(e) => setCustomerFilter(e.target.value)}
+            className="min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          >
+            <option value="all">كل العملاء</option>
+            <option value="__walkin__">عملاء نقدي سريع</option>
+            {customers.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="number"
+            min={0}
+            value={minTotal}
+            onChange={(e) => setMinTotal(e.target.value)}
+            placeholder="أقل قيمة (ج.م)"
+            className="min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 font-mono-num text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          />
+
+          <input
+            type="number"
+            min={0}
+            value={maxTotal}
+            onChange={(e) => setMaxTotal(e.target.value)}
+            placeholder="أعلى قيمة (ج.م)"
+            className="min-h-[40px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 font-mono-num text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 min-h-[40px] text-xs dark:border-slate-700 dark:bg-slate-950">
+              <span className="text-slate-500 dark:text-slate-400">من</span>
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="bg-transparent font-mono-num text-xs text-slate-900 focus:outline-none dark:text-slate-100"
+              />
+              <span className="text-slate-400">—</span>
+              <span className="text-slate-500 dark:text-slate-400">إلى</span>
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="bg-transparent font-mono-num text-xs text-slate-900 focus:outline-none dark:text-slate-100"
+              />
+              {(dateFrom || dateTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDateFrom('');
+                    setDateTo('');
+                  }}
+                  className="text-slate-400 hover:text-rose-600"
+                  title="مسح نطاق التاريخ"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
             {(
               [
                 ['all', 'الكل'],
@@ -476,8 +663,21 @@ export function InvoicesView({
             <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
             <span>تصدير Excel</span>
           </button>
+
+          {hasAnyFilter && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300 whitespace-nowrap"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>تصفير الفلاتر</span>
+            </button>
+          )}
         </div>
       </div>
+      </div>
+      )}
 
       <ActiveExcelFiltersBar
         columns={excelColumns}
@@ -500,7 +700,7 @@ export function InvoicesView({
         {/* MASTER: Scrollable Filtered Invoices List (7 Cols) */}
         <div className="lg:col-span-7 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
           {viewMode === 'cards' ? (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div ref={listScrollRef} className="max-h-[480px] overflow-auto divide-y divide-slate-100 dark:divide-slate-800">
               {visibleItems.length === 0 ? (
                 <div className="px-4 py-10 text-center text-sm text-slate-500">
                   لا توجد فواتير مطابقة لخيارات البحث والتصفية.
@@ -515,6 +715,11 @@ export function InvoicesView({
                       onClick={() => {
                         setSelectedId(inv.id);
                         setConfirmReturnId(null);
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setSelectedId(inv.id);
+                        setRowContextMenu({ x: e.clientX, y: e.clientY, data: inv });
                       }}
                       className={`w-full text-right p-4 transition-colors space-y-2 ${
                         isSelected
@@ -556,9 +761,9 @@ export function InvoicesView({
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div ref={listScrollRef} className="max-h-[480px] overflow-auto">
               <table className="w-full text-right text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50/80 font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                   <tr>
                     <th className="px-3.5 py-3">
                       <ExcelColumnHeader
@@ -648,6 +853,11 @@ export function InvoicesView({
                             setSelectedId(inv.id);
                             setConfirmReturnId(null);
                           }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setSelectedId(inv.id);
+                            setRowContextMenu({ x: e.clientX, y: e.clientY, data: inv });
+                          }}
                           className={`cursor-pointer transition-colors ${
                             isSelected
                               ? 'bg-emerald-50/90 dark:bg-emerald-500/15'
@@ -718,6 +928,81 @@ export function InvoicesView({
             </div>
           ) : (
             <>
+              {/* First / Prev / Next / Last Invoice Navigation */}
+              {excel.filteredRows.length > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-950">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={selectedIndex <= 0}
+                      onClick={() => {
+                        setSelectedId(excel.filteredRows[0].id);
+                        setConfirmReturnId(null);
+                      }}
+                      title="الفاتورة الأولى"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      <ChevronsRight className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedIndex <= 0}
+                      onClick={() => {
+                        const prev = excel.filteredRows[Math.max(0, selectedIndex - 1)];
+                        if (prev) {
+                          setSelectedId(prev.id);
+                          setConfirmReturnId(null);
+                        }
+                      }}
+                      title="الفاتورة السابقة"
+                      className="inline-flex h-7 items-center gap-1 rounded border border-slate-200 bg-white px-2 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                      <span>السابق</span>
+                    </button>
+                  </div>
+
+                  <span className="font-mono-num text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    {selectedIndex >= 0 ? `${selectedIndex + 1} / ${excel.filteredRows.length}` : '—'}
+                  </span>
+
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={selectedIndex < 0 || selectedIndex >= excel.filteredRows.length - 1}
+                      onClick={() => {
+                        const next =
+                          excel.filteredRows[Math.min(excel.filteredRows.length - 1, selectedIndex + 1)];
+                        if (next) {
+                          setSelectedId(next.id);
+                          setConfirmReturnId(null);
+                        }
+                      }}
+                      title="الفاتورة التالية"
+                      className="inline-flex h-7 items-center gap-1 rounded border border-slate-200 bg-white px-2 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      <span>التالي</span>
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedIndex < 0 || selectedIndex >= excel.filteredRows.length - 1}
+                      onClick={() => {
+                        const last = excel.filteredRows[excel.filteredRows.length - 1];
+                        if (last) {
+                          setSelectedId(last.id);
+                          setConfirmReturnId(null);
+                        }
+                      }}
+                      title="الفاتورة الأخيرة"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      <ChevronsLeft className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
                 <div>
                   <div className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
@@ -1093,6 +1378,106 @@ export function InvoicesView({
           onMutated(msg);
         }}
       />
+
+      {rowContextMenu && (
+        <RowContextMenu
+          x={rowContextMenu.x}
+          y={rowContextMenu.y}
+          title={rowContextMenu.data.invoiceNumber}
+          subtitle={`${rowContextMenu.data.customerName} · ${formatEGP(rowContextMenu.data.grandTotal)}`}
+          onClose={() => setRowContextMenu(null)}
+          items={((): ContextMenuItem[] => {
+            const inv = rowContextMenu.data;
+            const cust = inv.customerId ? customerMap.get(inv.customerId) : undefined;
+            const items: ContextMenuItem[] = [
+              {
+                id: 'inspect',
+                label: 'عرض تفاصيل وبنود الفاتورة',
+                icon: <FileText className="h-3.5 w-3.5" />,
+                onClick: () => {
+                  setSelectedId(inv.id);
+                  setConfirmReturnId(null);
+                },
+              },
+              {
+                id: 'preview',
+                label: 'معاينة A4 قبل الطباعة',
+                icon: <Eye className="h-3.5 w-3.5" />,
+                onClick: () =>
+                  openPrintPreview({
+                    kind: 'invoice_a4',
+                    invoice: inv,
+                    settings,
+                    activityName: activeActivityName,
+                    customerBalanceDue: cust?.balanceDue,
+                  }),
+              },
+              {
+                id: 'print-a4',
+                label: 'طباعة فاتورة A4',
+                icon: <Printer className="h-3.5 w-3.5" />,
+                onClick: () =>
+                  printDocument({
+                    kind: 'invoice_a4',
+                    invoice: inv,
+                    settings,
+                    activityName: activeActivityName,
+                    customerBalanceDue: cust?.balanceDue,
+                  }),
+              },
+              {
+                id: 'print-80',
+                label: 'طباعة إيصال حراري 80mm',
+                icon: <Receipt className="h-3.5 w-3.5" />,
+                onClick: () =>
+                  printDocument({
+                    kind: 'invoice_thermal',
+                    invoice: inv,
+                    settings,
+                  }),
+              },
+              {
+                id: 'whatsapp',
+                label: 'مشاركة الفاتورة واتساب',
+                icon: <MessageCircle className="h-3.5 w-3.5" />,
+                dividerBefore: true,
+                onClick: () => {
+                  window.open(
+                    buildWhatsAppUrl(
+                      cust?.phone,
+                      formatInvoiceWhatsAppText(inv, settings.storeName, settings.phone)
+                    ),
+                    '_blank',
+                    'noopener,noreferrer'
+                  );
+                },
+              },
+              {
+                id: 'copy',
+                label: 'نسخ ملخص الفاتورة نصياً',
+                icon: <Copy className="h-3.5 w-3.5" />,
+                onClick: () => void handleCopyInvoiceText(inv),
+              },
+            ];
+
+            if (canReturnInvoice && inv.status !== 'returned') {
+              items.push({
+                id: 'partial-return',
+                label: 'مرتجع جزئي / استبدال',
+                icon: <RotateCcw className="h-3.5 w-3.5" />,
+                danger: true,
+                dividerBefore: true,
+                onClick: () => {
+                  setSelectedId(inv.id);
+                  setPartialReturnOpen(true);
+                },
+              });
+            }
+
+            return items;
+          })()}
+        />
+      )}
     </div>
   );
 }

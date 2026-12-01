@@ -7,11 +7,11 @@ import {
   Calculator,
   CreditCard,
   FileSpreadsheet,
+  Lock,
   PackagePlus,
   PackageX,
   Pin,
   Receipt,
-  RefreshCw,
   Search,
   ShoppingCart,
   Store,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useSectionPrefs, type SectionDefinition } from '../hooks/useSectionPrefs';
 import type {
   DashboardSummary,
   Product,
@@ -34,6 +35,7 @@ import type {
 } from '../shared/types';
 import { formatDateTimeAr, formatEGP, formatNum, PAYMENT_METHOD_LABELS } from '../utils/formatters';
 import type { NavTabId } from './Sidebar';
+import { ViewCustomizerBar } from './ui/ViewCustomizerBar';
 
 interface QuickActionDef {
   id: string;
@@ -87,7 +89,20 @@ export function DashboardView({
   onQuickRestocked,
   onOpenShiftClosing,
 }: DashboardViewProps) {
-  const [switchingAct, setSwitchingAct] = useState<StoreActivityId | null>(null);
+  const DASHBOARD_SECTIONS: SectionDefinition[] = useMemo(
+    () => [
+      { id: 'quick_actions', label: 'الاختصارات السريعة' },
+      { id: 'kpis', label: 'مؤشرات الأداء اليومية' },
+      { id: 'owner_alerts', label: 'تنبيهات المالك الذكية' },
+      { id: 'low_stock', label: 'متابعة النواقص وحد الطلب' },
+      { id: 'activity_info', label: 'بيانات النشاط التجاري المثبت' },
+      { id: 'charts_movements', label: 'مبيعات 7 أيام وحركة المخزون' },
+      { id: 'top_payment', label: 'الأصناف الأكثر ربحاً ووسائل الدفع' },
+    ],
+    []
+  );
+  const { isVisible, toggleSection, showAll, resetSections } =
+    useSectionPrefs('dashboard', DASHBOARD_SECTIONS);
   const [restockingId, setRestockingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [alertSearch, setAlertSearch] = useState('');
@@ -140,15 +155,9 @@ export function DashboardView({
   }, [movements, debouncedMoveSearch]);
   const healthyCount = Math.max(0, products.length - allAlertProducts.length);
 
-  const handleSelectActivity = async (actId: StoreActivityId) => {
-    if (actId === settings.activityId) return;
-    setSwitchingAct(actId);
-    try {
-      await onSwitchActivity(actId);
-    } finally {
-      setSwitchingAct(null);
-    }
-  };
+  const activeActivity =
+    activities.find((a) => a.id === settings.activityId) || activities[0];
+  void onSwitchActivity;
 
   const handleQuickRestock = async (prod: Product, qty = 10) => {
     setRestockingId(prod.id);
@@ -192,8 +201,27 @@ export function DashboardView({
   const ownerAlerts = dashboard.ownerAlerts || [];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+            لوحة التحكم ومتابعة الأداء اليومي
+          </h1>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            ملخص مبسط للمبيعات والأرباح والسيولة والتنبيهات — يمكنك إظهار أو إخفاء أي قسم لتبسيط الشاشة.
+          </p>
+        </div>
+        <ViewCustomizerBar
+          sections={DASHBOARD_SECTIONS}
+          isVisible={isVisible}
+          onToggle={toggleSection}
+          onShowAll={showAll}
+          onReset={resetSections}
+        />
+      </div>
+
       {/* Customizable Pinned Quick Actions Bar */}
+      {isVisible('quick_actions') && (
       <section className="rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
           <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -256,8 +284,10 @@ export function DashboardView({
           })}
         </div>
       </section>
+      )}
 
       {/* Primary Owner-Friendly KPI Strip */}
+      {isVisible('kpis') && (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -334,9 +364,10 @@ export function DashboardView({
           </div>
         </div>
       </div>
+      )}
 
       {/* Smart Owner Anomaly Alerts */}
-      {ownerAlerts.length > 0 && (
+      {isVisible('owner_alerts') && ownerAlerts.length > 0 && (
         <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
             <div>
@@ -388,6 +419,7 @@ export function DashboardView({
       )}
 
       {/* Mini Control Panel for Low Stock & Out-of-Stock Items */}
+      {isVisible('low_stock') && (
       <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-start gap-3">
@@ -469,7 +501,7 @@ export function DashboardView({
               value={alertSearch}
               onChange={(e) => setAlertSearch(e.target.value)}
               placeholder="تصفية النواقص بالاسم أو التصنيف..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-3 text-xs text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
             />
           </div>
         )}
@@ -481,8 +513,8 @@ export function DashboardView({
               : 'لا توجد أصناف مطابقة للبحث في النواقص.'}
           </div>
         ) : (
-          <div className="mt-2 divide-y divide-slate-100 dark:divide-slate-800">
-            {filteredAlerts.slice(0, 6).map((item) => {
+          <div className="mt-2 max-h-[340px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 pr-1">
+            {filteredAlerts.slice(0, 25).map((item) => {
               const isOut = item.stockQty <= 0;
               return (
                 <div
@@ -540,60 +572,42 @@ export function DashboardView({
           </div>
         )}
       </section>
+      )}
 
-      {/* Store Activity Switcher — Egyptian Market Multi-Activity Support */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
-          <div>
-            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Store className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              <span>نشاط المحل التجاري في السوق المصري</span>
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              يدعم البرنامج تكييف التصنيفات والوحدات والباركود تلقائياً حسب نشاط محلك.
-            </p>
-          </div>
-          {switchingAct && (
-            <span className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-              <span>جاري تبديل النشاط...</span>
-            </span>
-          )}
-        </div>
-
-        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-          {activities.map((act) => {
-            const isSelected = act.id === settings.activityId;
-            return (
-              <button
-                key={act.id}
-                type="button"
-                onClick={() => handleSelectActivity(act.id)}
-                className={`rounded-lg border p-3 text-right transition-colors ${
-                  isSelected
-                    ? 'border-emerald-600 bg-emerald-50/70 dark:border-emerald-500 dark:bg-emerald-500/10'
-                    : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`text-sm font-semibold truncate ${
-                      isSelected ? 'text-emerald-800 dark:text-emerald-300' : 'text-slate-900 dark:text-slate-100'
-                    }`}
-                  >
-                    {act.nameAr}
+      {/* Locked Store Activity Profile (Chosen on Database Creation Only) */}
+      {isVisible('activity_info') && activeActivity && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <Store className="mt-0.5 h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                    النشاط التجاري المثبت: {activeActivity.nameAr}
+                  </h2>
+                  <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    <Lock className="h-3 w-3" />
+                    <span>مقفل حسب تأسيس قاعدة البيانات</span>
                   </span>
                 </div>
-                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
-                  {act.subtitleAr}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {activeActivity.subtitleAr} · الوحدات: {activeActivity.defaultUnits.join(' · ')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('settings_data')}
+              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              الإعدادات والبيانات
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Main Analytics Split: 7-Day Sales & Profit + Live Stock Movements */}
+      {isVisible('charts_movements') && (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
         <section className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-7 dark:border-slate-800 dark:bg-slate-900 flex flex-col justify-between">
           <div>
@@ -690,12 +704,12 @@ export function DashboardView({
               value={moveSearch}
               onChange={(e) => setMoveSearch(e.target.value)}
               placeholder="بحث في حركات المخزون..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-3 text-xs text-slate-900 dark:text-slate-100 dark:border-slate-700 dark:bg-slate-950"
             />
           </div>
 
-          <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
-            {filteredMovements.slice(0, 6).map((mv) => (
+          <div className="mt-3 max-h-[300px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 pr-1">
+            {filteredMovements.slice(0, 20).map((mv) => (
               <div key={mv.id} className="flex items-center justify-between gap-3 py-2.5">
                 <div className="min-w-0">
                   <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
@@ -724,8 +738,10 @@ export function DashboardView({
           </div>
         </section>
       </div>
+      )}
 
       {/* Bottom Row: Top Products + Payment Methods */}
+      {isVisible('top_payment') && (
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white pb-3 border-b border-slate-100 dark:border-slate-800">
@@ -775,6 +791,7 @@ export function DashboardView({
           </div>
         </section>
       </div>
+      )}
     </div>
   );
 }

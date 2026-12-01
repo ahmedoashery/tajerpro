@@ -315,7 +315,7 @@ export function CustomReportBuilderTab({
               value={reportName}
               onChange={(e) => setReportName(e.target.value)}
               placeholder="مثال: تقرير مبيعات الجملة اليومي"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
@@ -324,7 +324,7 @@ export function CustomReportBuilderTab({
             <select
               value={source}
               onChange={(e) => handleSourceChange(e.target.value as CustomReportDataSource)}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             >
               {(Object.keys(SOURCE_CATALOG) as CustomReportDataSource[]).map((k) => (
                 <option key={k} value={k}>
@@ -339,7 +339,7 @@ export function CustomReportBuilderTab({
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             >
               {availableColumns.map((c) => (
                 <option key={c.key} value={c.key}>
@@ -354,7 +354,7 @@ export function CustomReportBuilderTab({
             <select
               value={sortDir}
               onChange={(e) => setSortDir(e.target.value as 'asc' | 'desc')}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             >
               <option value="desc">تنازلي (من الأعلى للأقل)</option>
               <option value="asc">تصاعدي (من الأقل للأعلى)</option>
@@ -416,7 +416,7 @@ export function CustomReportBuilderTab({
                 onChange={(e) =>
                   setFilters((prev) => prev.map((r, i) => (i === idx ? { ...r, field: e.target.value } : r)))
                 }
-                className="sm:col-span-4 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-950"
+                className="sm:col-span-4 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
                 {availableColumns.map((c) => (
                   <option key={c.key} value={c.key}>
@@ -434,7 +434,7 @@ export function CustomReportBuilderTab({
                     )
                   )
                 }
-                className="sm:col-span-3 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-950"
+                className="sm:col-span-3 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
                 <option value="contains">يحتوي على</option>
                 <option value="eq">يساوي (=)</option>
@@ -451,13 +451,13 @@ export function CustomReportBuilderTab({
                   setFilters((prev) => prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))
                 }
                 placeholder="القيمة المطلوبة..."
-                className="sm:col-span-4 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-950"
+                className="sm:col-span-4 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
 
               <button
                 type="button"
                 onClick={() => setFilters((prev) => prev.filter((_, i) => i !== idx))}
-                className="sm:col-span-1 flex items-center justify-center rounded-lg border border-slate-200 py-2 text-rose-600 hover:bg-rose-50 dark:border-slate-700"
+                className="sm:col-span-1 flex items-center justify-center rounded-lg border border-slate-200 py-2 text-rose-600 hover:bg-rose-50 dark:border-slate-700 dark:text-rose-400 dark:hover:bg-rose-950/30"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -505,9 +505,9 @@ export function CustomReportBuilderTab({
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[460px]">
             <table className="w-full text-right text-xs sm:text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+              <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                 <tr>
                   {result.headers.map((h, i) => (
                     <th key={`${h}-${i}`} className="px-4 py-3 whitespace-nowrap">

@@ -10,6 +10,7 @@ import type {
   PriceTier,
   Product,
   ProductBatch,
+  ProductImportOptions,
   ProductPriceHistory,
   PurchaseOrder,
   SavedCustomReportPreset,
@@ -33,6 +34,7 @@ export interface DataExchangeDeps {
   addCustomer: (input: {
     name: string;
     phone: string;
+    openingBalance?: number;
     creditLimit?: number;
     defaultPriceTier?: Exclude<PriceTier, 'custom'>;
     defaultDiscountPercent?: number;
@@ -40,7 +42,7 @@ export interface DataExchangeDeps {
   }) => Customer;
   updateCustomer: (id: string, patch: Record<string, unknown>) => Customer;
   getSuppliers: () => Supplier[];
-  addSupplier: (input: { name: string; phone: string; category: string; notes?: string }) => Supplier;
+  addSupplier: (input: { name: string; phone: string; category: string; openingBalance?: number; notes?: string }) => Supplier;
   updateSupplier: (id: string, patch: Record<string, unknown>) => Supplier;
   getTreasuries: () => TreasuryAccount[];
   createExpense: (input: {
@@ -128,9 +130,16 @@ export class DataExchangeRepository {
 
   public importProductsBatch(
     rows: Array<Record<string, unknown>>,
-    actorName = 'استيراد Excel'
+    actorName = 'استيراد Excel',
+    options?: ProductImportOptions
   ): DataImportSummary {
     const settings = this.deps.getSettings();
+    const duplicateMode = options?.duplicateMode === 'skip' ? 'skip' : 'update';
+    const stockUpdateMode =
+      options?.stockUpdateMode === 'add' || options?.stockUpdateMode === 'ignore'
+        ? options.stockUpdateMode
+        : 'replace';
+
     const summary: DataImportSummary = {
       entity: 'products',
       inserted: 0,
@@ -143,87 +152,154 @@ export class DataExchangeRepository {
     const bySku = new Map(existingAll.map((p) => [p.sku.trim().toLowerCase(), p]));
     const byId = new Map(existingAll.map((p) => [p.id, p]));
 
+    const suppliersList = this.deps.getSuppliers();
+    const supplierById = new Map(suppliersList.map((s) => [s.id, s]));
+    const supplierByName = new Map(suppliersList.map((s) => [s.name.trim().toLowerCase(), s]));
+
+    const parseOptionalNum = (val: unknown): number | undefined => {
+      if (val === undefined || val === null) return undefined;
+      const cleaned = String(val).replace(/,/g, '').trim();
+      if (!cleaned) return undefined;
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : NaN;
+    };
+
     const tx = this.db.transaction(() => {
       rows.forEach((row, idx) => {
         try {
-          const name = String(pickVal(row, ['name', 'الاسم', 'اسم الصنف']) || '').trim();
-          if (!name) {
-            summary.skipped += 1;
-            return;
-          }
-          const barcode = String(pickVal(row, ['barcode', 'الباركود']) || '').trim();
-          const sku = String(pickVal(row, ['sku', 'الكود', 'رمز الصنف']) || '').trim();
           const idVal = String(pickVal(row, ['id']) || '').trim();
-          const category = String(pickVal(row, ['category', 'القسم', 'الفئة']) || 'عام').trim();
-          const unit = String(pickVal(row, ['unit', 'الوحدة']) || 'قطعة').trim();
-          const attributeValue = String(
-            pickVal(row, ['attributeValue', 'المقاس / الصفة', 'المواصفات']) || ''
-          ).trim();
-          const costPrice = Number(
-            pickVal(row, ['currentCostPrice', 'costPrice', 'سعر التكلفة', 'التكلفة']) ?? 0
-          );
-          const salePrice = Number(
-            pickVal(row, ['currentSalePrice', 'salePrice', 'سعر البيع', 'السعر', 'سعر القطاعي']) ??
-              0
-          );
-          const halfRaw = pickVal(row, ['halfWholesalePrice', 'سعر نصف الجملة', 'نصف جملة']);
-          const wholeRaw = pickVal(row, ['wholesalePrice', 'سعر الجملة', 'جملة']);
-          const halfWholesalePrice = halfRaw !== undefined ? Number(halfRaw) : undefined;
-          const wholesalePrice = wholeRaw !== undefined ? Number(wholeRaw) : undefined;
-          const stockQty = Number(pickVal(row, ['stockQty', 'الكمية', 'الرصيد']) ?? 0);
-          const minAlert = Number(pickVal(row, ['minStockAlert', 'حد الطلب', 'الحد الأدنى']) ?? 5);
-          const maxLimit = Number(pickVal(row, ['maxStockLimit', 'الحد الأقصى']) ?? 60);
-          const activityId = String(
-            pickVal(row, ['activityId', 'النشاط']) || settings.activityId
-          ) as StoreActivityId;
-
-          if (
-            !Number.isFinite(salePrice) ||
-            salePrice < 0 ||
-            !Number.isFinite(costPrice) ||
-            costPrice < 0
-          ) {
-            summary.errors.push(`صف ${idx + 2}: سعر غير صالح للصنف "${name}"`);
-            summary.skipped += 1;
-            return;
-          }
+          const barcode = String(pickVal(row, ['barcode', 'الباركود', 'Barcode']) || '').trim();
+          const sku = String(pickVal(row, ['sku', 'الكود', 'رمز الصنف', 'SKU']) || '').trim();
+          const name = String(pickVal(row, ['name', 'الاسم', 'اسم الصنف', 'الصنف']) || '').trim();
 
           const matched =
             (idVal ? byId.get(idVal) : undefined) ||
             (barcode ? byBarcode.get(barcode) : undefined) ||
             (sku ? bySku.get(sku.toLowerCase()) : undefined);
 
+          if (!matched && !name) {
+            summary.skipped += 1;
+            return;
+          }
+          const category = String(
+            pickVal(row, ['category', 'القسم', 'الفئة', 'التصنيف']) || (matched ? matched.category : 'عام')
+          ).trim();
+          const unit = String(
+            pickVal(row, ['unit', 'الوحدة']) || (matched ? matched.unit : 'قطعة')
+          ).trim();
+          const attributeValue = String(
+            pickVal(row, ['attributeValue', 'المقاس / الصفة', 'المواصفات', 'الصفة']) ||
+              (matched ? matched.attributeValue : '')
+          ).trim();
+
+          const costParsed = parseOptionalNum(
+            pickVal(row, [
+              'currentCostPrice',
+              'costPrice',
+              'سعر الشراء',
+              'سعر الشراء (التكلفة)',
+              'سعر التكلفة',
+              'التكلفة',
+              'شراء',
+            ])
+          );
+          const saleParsed = parseOptionalNum(
+            pickVal(row, [
+              'currentSalePrice',
+              'salePrice',
+              'سعر البيع',
+              'سعر البيع (قطاعي)',
+              'سعر القطاعي',
+              'قطاعي',
+              'السعر',
+            ])
+          );
+          const halfParsed = parseOptionalNum(
+            pickVal(row, ['halfWholesalePrice', 'سعر نصف الجملة', 'سعر نصف جملة', 'نصف جملة', 'نص جملة'])
+          );
+          const wholeParsed = parseOptionalNum(
+            pickVal(row, ['wholesalePrice', 'سعر الجملة', 'سعر جملة', 'جملة'])
+          );
+          const stockParsed = parseOptionalNum(
+            pickVal(row, ['stockQty', 'الكمية', 'الرصيد', 'الرصيد الافتتاحي', 'المخزون'])
+          );
+          const minParsed = parseOptionalNum(
+            pickVal(row, ['minStockAlert', 'حد الطلب', 'الحد الأدنى'])
+          );
+          const maxParsed = parseOptionalNum(
+            pickVal(row, ['maxStockLimit', 'الحد الأقصى'])
+          );
+
+          const costPrice = costParsed ?? 0;
+          const salePrice = saleParsed ?? 0;
+          const stockQty = stockParsed ?? 0;
+          const minAlert = minParsed ?? 5;
+          const maxLimit = maxParsed ?? 60;
+
+          const activityId = String(
+            pickVal(row, ['activityId', 'النشاط']) || settings.activityId
+          ) as StoreActivityId;
+
+          const supplierRaw = String(
+            pickVal(row, ['supplierId', 'supplierName', 'المورد', 'اسم المورد']) || ''
+          ).trim();
+          const resolvedSupplier = supplierRaw
+            ? supplierById.get(supplierRaw) || supplierByName.get(supplierRaw.toLowerCase())
+            : undefined;
+
+          if (
+            !Number.isFinite(salePrice) ||
+            salePrice < 0 ||
+            !Number.isFinite(costPrice) ||
+            costPrice < 0 ||
+            (halfParsed !== undefined && (!Number.isFinite(halfParsed) || halfParsed < 0)) ||
+            (wholeParsed !== undefined && (!Number.isFinite(wholeParsed) || wholeParsed < 0)) ||
+            !Number.isFinite(stockQty)
+          ) {
+            summary.errors.push(`صف ${idx + 2}: قيمة سعر أو كمية غير صالحة للصنف "${name || matched?.name || barcode || sku}"`);
+            summary.skipped += 1;
+            return;
+          }
+
           if (matched) {
+            if (duplicateMode === 'skip') {
+              summary.skipped += 1;
+              return;
+            }
             this.deps.updateProductPriceOrInfo(matched.id, {
-              name,
+              name: name || matched.name,
               category,
               unit,
               attributeValue,
               barcode: barcode || matched.barcode,
-              currentCostPrice: costPrice > 0 ? costPrice : matched.currentCostPrice,
-              currentSalePrice: salePrice > 0 ? salePrice : matched.currentSalePrice,
+              currentCostPrice: costParsed !== undefined && costPrice >= 0 ? costPrice : matched.currentCostPrice,
+              currentSalePrice: saleParsed !== undefined && salePrice > 0 ? salePrice : matched.currentSalePrice,
               halfWholesalePrice:
-                halfWholesalePrice !== undefined &&
-                Number.isFinite(halfWholesalePrice) &&
-                halfWholesalePrice > 0
-                  ? halfWholesalePrice
-                  : matched.halfWholesalePrice,
+                halfParsed !== undefined && halfParsed > 0 ? halfParsed : matched.halfWholesalePrice,
               wholesalePrice:
-                wholesalePrice !== undefined &&
-                Number.isFinite(wholesalePrice) &&
-                wholesalePrice > 0
-                  ? wholesalePrice
-                  : matched.wholesalePrice,
-              minStockAlert: minAlert,
-              maxStockLimit: maxLimit,
-              reason: 'تحديث جماعي عبر ملف Excel (.xlsx)',
+                wholeParsed !== undefined && wholeParsed > 0 ? wholeParsed : matched.wholesalePrice,
+              minStockAlert: minParsed !== undefined ? Math.max(0, minAlert) : matched.minStockAlert,
+              maxStockLimit: maxParsed !== undefined ? Math.max(0, maxLimit) : matched.maxStockLimit,
+              reason: 'تحديث جماعي عبر ملف Excel / CSV',
               actorName,
             });
-            const delta = Number((stockQty - matched.stockQty).toFixed(3));
-            if (Math.abs(delta) >= 0.001) {
-              this.db
-                .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?')
-                .run(stockQty, new Date().toISOString(), matched.id);
+            if (sku && sku.toLowerCase() !== matched.sku.toLowerCase() && !bySku.has(sku.toLowerCase())) {
+              this.db.prepare('UPDATE products SET sku = ?, updated_at = ? WHERE id = ?').run(sku, new Date().toISOString(), matched.id);
+            }
+            if (resolvedSupplier) {
+              this.db.prepare('UPDATE products SET supplier_id = ?, updated_at = ? WHERE id = ?').run(resolvedSupplier.id, new Date().toISOString(), matched.id);
+            }
+            if (stockUpdateMode !== 'ignore' && stockParsed !== undefined) {
+              const targetQty =
+                stockUpdateMode === 'add'
+                  ? Number((matched.stockQty + Math.max(0, stockQty)).toFixed(3))
+                  : Math.max(0, stockQty);
+              const delta = Number((targetQty - matched.stockQty).toFixed(3));
+              if (Math.abs(delta) >= 0.001) {
+                this.db
+                  .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?')
+                  .run(targetQty, new Date().toISOString(), matched.id);
+              }
             }
             summary.updated += 1;
           } else {
@@ -237,22 +313,15 @@ export class DataExchangeRepository {
               currentCostPrice: costPrice,
               currentSalePrice: salePrice,
               halfWholesalePrice:
-                halfWholesalePrice !== undefined &&
-                Number.isFinite(halfWholesalePrice) &&
-                halfWholesalePrice > 0
-                  ? halfWholesalePrice
-                  : undefined,
+                halfParsed !== undefined && halfParsed > 0 ? halfParsed : undefined,
               wholesalePrice:
-                wholesalePrice !== undefined &&
-                Number.isFinite(wholesalePrice) &&
-                wholesalePrice > 0
-                  ? wholesalePrice
-                  : undefined,
+                wholeParsed !== undefined && wholeParsed > 0 ? wholeParsed : undefined,
               stockQty: Math.max(0, stockQty),
-              minStockAlert: minAlert,
-              maxStockLimit: maxLimit,
+              minStockAlert: Math.max(0, minAlert),
+              maxStockLimit: Math.max(0, maxLimit),
+              supplierId: resolvedSupplier?.id || null,
               actorName,
-              terminalName: 'استيراد XLSX',
+              terminalName: 'استيراد Excel / CSV',
             });
             if (activityId !== settings.activityId) {
               this.db
@@ -287,6 +356,14 @@ export class DataExchangeRepository {
     const byPhone = new Map(existing.filter((c) => c.phone).map((c) => [c.phone.trim(), c]));
     const byName = new Map(existing.map((c) => [c.name.trim(), c]));
 
+    const parseOptionalNum = (val: unknown): number | undefined => {
+      if (val === undefined || val === null) return undefined;
+      const cleaned = String(val).replace(/,/g, '').trim();
+      if (!cleaned) return undefined;
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : NaN;
+    };
+
     const tx = this.db.transaction(() => {
       rows.forEach((row, idx) => {
         try {
@@ -298,6 +375,20 @@ export class DataExchangeRepository {
           const phone = String(
             pickVal(row, ['phone', 'الهاتف', 'رقم الهاتف', 'الموبايل']) || ''
           ).trim();
+          const openingParsed = parseOptionalNum(
+            pickVal(row, [
+              'openingBalance',
+              'الرصيد الافتتاحي',
+              'رصيد أول المدة',
+              'رصيد اول المدة',
+              'رصيد سابق',
+              'الرصيد المستحق',
+              'balanceDue',
+            ])
+          );
+          if (openingParsed !== undefined && !Number.isFinite(openingParsed)) {
+            throw new Error(`قيمة الرصيد الافتتاحي غير صالحة للعميل "${name}"`);
+          }
           const creditLimit = Number(pickVal(row, ['creditLimit', 'الحد الائتماني']) ?? 0);
           const defaultPriceTier = parseTierLabel(
             pickVal(row, ['defaultPriceTier', 'شريحة التسعير', 'السعر الافتراضي'])
@@ -308,19 +399,24 @@ export class DataExchangeRepository {
           const notes = String(pickVal(row, ['notes', 'ملاحظات']) || '').trim();
           const matched = (phone ? byPhone.get(phone) : undefined) || byName.get(name);
           if (matched) {
-            this.deps.updateCustomer(matched.id, {
+            const patch: Record<string, unknown> = {
               name,
               phone: phone || matched.phone,
               creditLimit,
               defaultPriceTier,
               defaultDiscountPercent,
               notes,
-            });
+            };
+            if (openingParsed !== undefined) {
+              patch.openingBalance = openingParsed;
+            }
+            this.deps.updateCustomer(matched.id, patch);
             summary.updated += 1;
           } else {
             const created = this.deps.addCustomer({
               name,
               phone,
+              openingBalance: openingParsed ?? 0,
               creditLimit,
               defaultPriceTier,
               defaultDiscountPercent,
@@ -352,6 +448,14 @@ export class DataExchangeRepository {
     const byPhone = new Map(existing.filter((s) => s.phone).map((s) => [s.phone.trim(), s]));
     const byName = new Map(existing.map((s) => [s.name.trim(), s]));
 
+    const parseOptionalNum = (val: unknown): number | undefined => {
+      if (val === undefined || val === null) return undefined;
+      const cleaned = String(val).replace(/,/g, '').trim();
+      if (!cleaned) return undefined;
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : NaN;
+    };
+
     const tx = this.db.transaction(() => {
       rows.forEach((row, idx) => {
         try {
@@ -364,18 +468,42 @@ export class DataExchangeRepository {
           const category = String(
             pickVal(row, ['category', 'النشاط / التخصص', 'القسم']) || 'توريد عام'
           ).trim();
+          const openingParsed = parseOptionalNum(
+            pickVal(row, [
+              'openingBalance',
+              'الرصيد الافتتاحي',
+              'رصيد أول المدة',
+              'رصيد اول المدة',
+              'رصيد سابق',
+              'الرصيد المستحق',
+              'balanceDue',
+            ])
+          );
+          if (openingParsed !== undefined && !Number.isFinite(openingParsed)) {
+            throw new Error(`قيمة الرصيد الافتتاحي غير صالحة للمورد "${name}"`);
+          }
           const notes = String(pickVal(row, ['notes', 'ملاحظات']) || '').trim();
           const matched = (phone ? byPhone.get(phone) : undefined) || byName.get(name);
           if (matched) {
-            this.deps.updateSupplier(matched.id, {
+            const patch: Record<string, unknown> = {
               name,
               phone: phone || matched.phone,
               category,
               notes,
-            });
+            };
+            if (openingParsed !== undefined) {
+              patch.openingBalance = openingParsed;
+            }
+            this.deps.updateSupplier(matched.id, patch);
             summary.updated += 1;
           } else {
-            const created = this.deps.addSupplier({ name, phone, category, notes });
+            const created = this.deps.addSupplier({
+              name,
+              phone,
+              category,
+              openingBalance: openingParsed ?? 0,
+              notes,
+            });
             if (phone) byPhone.set(phone, created);
             byName.set(name, created);
             summary.inserted += 1;
@@ -492,9 +620,12 @@ export class DataExchangeRepository {
         activityId: p.activity_id ?? p.activityId,
         currentCostPrice: p.current_cost_price ?? p.currentCostPrice,
         currentSalePrice: p.current_sale_price ?? p.currentSalePrice,
+        halfWholesalePrice: p.half_wholesale_price ?? p.halfWholesalePrice,
+        wholesalePrice: p.wholesale_price ?? p.wholesalePrice,
         stockQty: p.stock_qty ?? p.stockQty,
         minStockAlert: p.min_stock_alert ?? p.minStockAlert,
         maxStockLimit: p.max_stock_limit ?? p.maxStockLimit,
+        supplierId: p.supplier_id ?? p.supplierId,
       }));
       const res = this.importProductsBatch(mapped, actorName);
       counts.products = res.inserted + res.updated;

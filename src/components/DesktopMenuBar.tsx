@@ -29,11 +29,15 @@ import {
 } from '../utils/formatters';
 import type { NavTabId } from './Sidebar';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ThemeSwitcherPopover } from './ui/ThemeSwitcherPopover';
+import type { AppFontScale, AppThemeId } from '../utils/themes';
 
 interface DesktopMenuBarProps {
   storeName: string;
   sidebarVisible: boolean;
   darkMode: boolean;
+  appTheme: AppThemeId;
+  fontScale: AppFontScale;
   currentUser: StaffUser;
   rolePermissions: RolePermissionsMap;
   notifications: StoreNotification[];
@@ -41,6 +45,9 @@ interface DesktopMenuBarProps {
   unreadCount: number;
   onToggleSidebar: () => void;
   onToggleDark: () => void;
+  onSelectTheme: (themeId: AppThemeId) => void;
+  onChangeFontScale: (scale: AppFontScale) => void;
+  onOpenAppearanceSettings?: () => void;
   onOpenTab: (viewId: NavTabId, options?: { forceNew?: boolean; customTitle?: string }) => void;
   onOpenUserSwitch: () => void;
   onOpenServerConfig: () => void;
@@ -56,6 +63,8 @@ export function DesktopMenuBar({
   storeName,
   sidebarVisible,
   darkMode,
+  appTheme,
+  fontScale,
   currentUser,
   rolePermissions,
   notifications,
@@ -63,6 +72,9 @@ export function DesktopMenuBar({
   unreadCount,
   onToggleSidebar,
   onToggleDark,
+  onSelectTheme,
+  onChangeFontScale,
+  onOpenAppearanceSettings,
   onOpenTab,
   onOpenUserSwitch,
   onOpenServerConfig,
@@ -372,6 +384,16 @@ export function DesktopMenuBar({
         >
           <Database className="h-3.5 w-3.5" />
         </button>
+
+        <ThemeSwitcherPopover
+          themeId={appTheme}
+          fontScale={fontScale}
+          darkMode={darkMode}
+          onSelectTheme={onSelectTheme}
+          onChangeFontScale={onChangeFontScale}
+          onToggleDark={onToggleDark}
+          onOpenAppearanceSettings={onOpenAppearanceSettings}
+        />
 
         <button
           type="button"

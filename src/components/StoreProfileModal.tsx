@@ -81,65 +81,65 @@ export function StoreProfileModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs">
           <div className="sm:col-span-2">
-            <label className="block font-medium mb-1">اسم المحل / النشاط التجاري</label>
+            <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">اسم المحل / النشاط التجاري</label>
             <input
               required
               disabled={!canEdit}
               value={form.storeName}
               onChange={(e) => setForm({ ...form, storeName: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
           <div>
-            <label className="block font-medium mb-1">رقم الهاتف</label>
+            <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">رقم الهاتف</label>
             <input
               disabled={!canEdit}
               value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
           <div>
-            <label className="block font-medium mb-1">الرقم الضريبي (اختياري)</label>
+            <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">الرقم الضريبي (اختياري)</label>
             <input
               disabled={!canEdit}
               value={form.taxNumber}
               onChange={(e) => setForm({ ...form, taxNumber: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono-num text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
           <div className="sm:col-span-2">
-            <label className="block font-medium mb-1">العنوان</label>
+            <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">العنوان</label>
             <input
               disabled={!canEdit}
               value={form.address}
               onChange={(e) => setForm({ ...form, address: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
           <div className="sm:col-span-2">
-            <label className="block font-medium mb-1">نص تذييل الفاتورة والإيصال</label>
+            <label className="block font-medium text-slate-700 dark:text-slate-200 mb-1">نص تذييل الفاتورة والإيصال</label>
             <textarea
               rows={2}
               disabled={!canEdit}
               value={form.receiptFooter}
               onChange={(e) => setForm({ ...form, receiptFooter: e.target.value })}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
         </div>
 
-        {errMsg && <div className="text-xs text-rose-600">{errMsg}</div>}
+        {errMsg && <div className="text-xs text-rose-600 dark:text-rose-400">{errMsg}</div>}
 
         <div className="flex justify-end gap-2 pt-1">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+            className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             إلغاء
           </button>

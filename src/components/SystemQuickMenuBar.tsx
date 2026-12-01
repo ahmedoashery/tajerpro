@@ -13,11 +13,13 @@ import type { ReportSubTab, RolePermissionsMap, StaffUser } from '../shared/type
 import { getEffectivePermissions } from '../utils/formatters';
 import type { HelpModalTab } from './HelpCenterModal';
 import type { NavTabId } from './Sidebar';
+import { APP_THEMES, type AppThemeId } from '../utils/themes';
 
 export type QuickMenuKey = 'file' | 'coding' | 'operations' | 'reports' | 'settings' | 'help';
 
 export type SettingsTargetTab =
   | 'store_activity'
+  | 'appearance'
   | 'pos_policies'
   | 'treasuries'
   | 'templates'
@@ -42,6 +44,8 @@ interface SystemQuickMenuBarProps {
   rolePermissions: RolePermissionsMap;
   sidebarVisible: boolean;
   darkMode: boolean;
+  appTheme: AppThemeId;
+  onSelectTheme: (themeId: AppThemeId) => void;
   onOpenTab: (viewId: NavTabId, options?: { forceNew?: boolean }) => void;
   onOpenInventoryModal: (modal: InventoryTargetModal) => void;
   onOpenPartnersTab: (tab: PartnersTargetTab) => void;
@@ -60,6 +64,7 @@ interface SystemQuickMenuBarProps {
   onToggleSidebar: () => void;
   onToggleDark: () => void;
   onOpenHelp: (tab: HelpModalTab) => void;
+  onOpenSetupWizard?: (mode: 'empty_only' | 'new_instance_setup') => void;
 }
 
 export function SystemQuickMenuBar({
@@ -67,6 +72,8 @@ export function SystemQuickMenuBar({
   rolePermissions,
   sidebarVisible,
   darkMode,
+  appTheme,
+  onSelectTheme,
   onOpenTab,
   onOpenInventoryModal,
   onOpenPartnersTab,
@@ -85,6 +92,7 @@ export function SystemQuickMenuBar({
   onToggleSidebar,
   onToggleDark,
   onOpenHelp,
+  onOpenSetupWizard,
 }: SystemQuickMenuBarProps) {
   const [openMenu, setOpenMenu] = useState<QuickMenuKey | null>(null);
   const [dropdownCoords, setDropdownCoords] = useState<{ top: number; left: number; width: number }>({
@@ -274,7 +282,7 @@ export function SystemQuickMenuBar({
           onClick: () => (onOpenQuotations ? onOpenQuotations() : onOpenTab('sales_invoice')),
         },
         {
-          label: 'فواتير المبيعات والمرتجعات والاستبدال',
+          label: 'إدارة الفواتير والمرتجعات والاستبدال',
           shortcut: 'Alt+4',
           onClick: () => onOpenTab('invoices'),
         },
@@ -395,6 +403,11 @@ export function SystemQuickMenuBar({
           onClick: () => onOpenSettingsTab('store_activity'),
         },
         {
+          label: 'المظهر والثيمات ووضوح الخطوط',
+          disabled: !canSettingsOrData,
+          onClick: () => onOpenSettingsTab('appearance'),
+        },
+        {
           label: 'سياسات الكاشير ونقاط الولاء',
           disabled: !canSettingsOrData,
           onClick: () => onOpenSettingsTab('pos_policies'),
@@ -426,6 +439,16 @@ export function SystemQuickMenuBar({
           label: 'إعدادات الخادم وقواعد البيانات (SQLite / MySQL)',
           onClick: onOpenServerConfig,
         },
+        ...(onOpenSetupWizard
+          ? [
+              {
+                label: 'مسح البيانات أو بدء إعداد نسخة جديدة',
+                divider: true,
+                disabled: !perms.manage_security_rbac,
+                onClick: () => onOpenSetupWizard('new_instance_setup'),
+              },
+            ]
+          : []),
       ],
     },
     {
@@ -456,6 +479,11 @@ export function SystemQuickMenuBar({
           label: darkMode ? 'التبديل للوضع الفاتح' : 'التبديل للوضع الداكن',
           onClick: onToggleDark,
         },
+        ...APP_THEMES.map((t, idx) => ({
+          label: `${appTheme === t.id ? '✓ ' : ''}ثيم: ${t.shortNameAr}`,
+          divider: idx === 0,
+          onClick: () => onSelectTheme(t.id),
+        })),
         {
           label: 'حول تاجر برو ومعلومات الترخيص',
           divider: true,

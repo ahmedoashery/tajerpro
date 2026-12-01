@@ -14,6 +14,7 @@ import type {
   DataImportSummary,
   DocumentTemplateArtifact,
   DocumentTemplateKind,
+  EmptyDatabaseSetupInput,
   EquityDrawing,
   EquityPartner,
   ExpenseCategory,
@@ -34,6 +35,7 @@ import type {
   PrintTemplateSettings,
   Product,
   ProductBatch,
+  ProductImportOptions,
   ProductPriceHistory,
   PromotionRuleType,
   PurchaseOrder,
@@ -55,6 +57,7 @@ import type {
   StaffUser,
   StockMovement,
   StoreActivityId,
+  StoreActivityProfile,
   StoreExpense,
   StorePromotion,
   StoreSettings,
@@ -64,6 +67,7 @@ import type {
   UserRole,
 } from '../../shared/types.ts';
 import { findBestPromotion } from '../../shared/promotionEngine.ts';
+import { roundMoney } from '../security/requestValidation.ts';
 import {
   computeInvoiceChainHash,
   getMachineFingerprint,
@@ -213,6 +217,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RolePermissionsMap = {
 export class StoreDatabase {
   private db: Database.Database;
   private failedPinAttempts = new Map<string, { count: number; lockedUntil: number }>();
+  private revokedTokenJtis = new Map<string, number>();
   private equityRepo: EquityRepository;
   private batchRepo: BatchAndPromotionRepository;
   private treasuryExpensesRepo: TreasuryAndExpensesRepository;
@@ -334,12 +339,19 @@ export class StoreDatabase {
       getLastShiftClosure: () => this.getShiftSummary().lastClosure,
     });
     this.seedIfEmpty();
-    this.ensureDefaultTreasuries();
+    const metaRow = this.db
+      .prepare('SELECT skip_demo_seed FROM store_settings WHERE id = 1')
+      .get() as { skip_demo_seed?: number } | undefined;
+    const skipDemoSeed = Boolean(metaRow?.skip_demo_seed);
     this.ensureDefaultTemplates();
-    this.ensureMultiActivityDemoInvoices();
-    this.ensureDemoPurchasesAndExpenses();
-    this.equityRepo.ensureDefaultPartners();
-    this.batchRepo.ensureDefaultBatchesAndPromotions();
+    if (!skipDemoSeed) {
+      this.ensureDefaultTreasuries();
+      this.ensureMultiActivityDemoInvoices();
+      this.ensureDemoPurchasesAndExpenses();
+      this.equityRepo.ensureDefaultPartners();
+      this.batchRepo.ensureDefaultBatchesAndPromotions();
+      this.scheduledReportsRepo.ensureDefaultScheduleIfEmpty();
+    }
   }
 
   private nextYearlySequenceNumber(
@@ -1227,6 +1239,41 @@ export class StoreDatabase {
     runSeed();
   }
 
+  public getActivities(): StoreActivityProfile[] {
+    try {
+      const row = this.db
+        .prepare('SELECT custom_activities_json FROM store_settings WHERE id = 1')
+        .get() as { custom_activities_json?: string } | undefined;
+      const parsed = JSON.parse(String(row?.custom_activities_json || '[]'));
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        return STORE_ACTIVITIES;
+      }
+      const seen = new Set(STORE_ACTIVITIES.map((a) => a.id));
+      const extras: StoreActivityProfile[] = [];
+      for (const item of parsed) {
+        if (item && typeof item === 'object' && item.id && item.nameAr && !seen.has(String(item.id))) {
+          seen.add(String(item.id));
+          extras.push({
+            id: String(item.id),
+            nameAr: String(item.nameAr),
+            subtitleAr: String(item.subtitleAr || 'نشاط تجاري مخصص'),
+            defaultUnits: Array.isArray(item.defaultUnits) && item.defaultUnits.length > 0
+              ? item.defaultUnits.map(String)
+              : ['قطعة', 'علبة', 'كرتونة'],
+            categories: Array.isArray(item.categories) && item.categories.length > 0
+              ? item.categories.map(String)
+              : ['عام', 'أصناف رئيسية'],
+            supportsAttributes: item.supportsAttributes !== false,
+            attributeLabelAr: String(item.attributeLabelAr || 'المواصفة / النوع'),
+          });
+        }
+      }
+      return [...STORE_ACTIVITIES, ...extras];
+    } catch {
+      return STORE_ACTIVITIES;
+    }
+  }
+
   public getSettings(): StoreSettings {
     const row = this.db.prepare('SELECT * FROM store_settings WHERE id = 1').get() as Record<string, unknown>;
     const mysqlConfig = JSON.parse(String(row.mysql_config_json || '{}'));
@@ -1256,6 +1303,7 @@ export class StoreDatabase {
       allowNegativeStock: Boolean(row.allow_negative_stock),
       autoPrintAfterSale: Boolean(row.auto_print_after_sale),
       requireLoginOnStart: row.require_login_on_start === undefined ? true : Boolean(row.require_login_on_start),
+      setupCompleted: row.setup_completed === undefined ? true : Boolean(row.setup_completed),
       printTemplate: {
         ...DEFAULT_PRINT_TEMPLATE,
         ...parsedPrint,
@@ -1385,6 +1433,7 @@ export class StoreDatabase {
     allowNegativeStock?: boolean;
     autoPrintAfterSale?: boolean;
     requireLoginOnStart?: boolean;
+    setupCompleted?: boolean;
     printTemplate?: Partial<PrintTemplateSettings>;
     loyaltyConfig?: Partial<LoyaltyConfig>;
     dbDriver?: 'sqlite' | 'mysql';
@@ -1392,7 +1441,9 @@ export class StoreDatabase {
   }): StoreSettings {
     const current = this.getSettings();
     const nextName = patch.storeName?.trim() || current.storeName;
-    const nextActivity = patch.activityId || current.activityId;
+    // Commercial activity is chosen at database creation / initial setup only and remains locked afterward
+    const nextActivity =
+      current.setupCompleted === false && patch.activityId ? patch.activityId : current.activityId;
     const nextPhone = patch.phone?.trim() ?? current.phone;
     const nextAddress = patch.address?.trim() ?? current.address;
     const nextTax = patch.taxNumber?.trim() ?? current.taxNumber;
@@ -1401,6 +1452,10 @@ export class StoreDatabase {
     const nextAllowNeg = patch.allowNegativeStock !== undefined ? Boolean(patch.allowNegativeStock) : current.allowNegativeStock;
     const nextAutoPrint = patch.autoPrintAfterSale !== undefined ? Boolean(patch.autoPrintAfterSale) : current.autoPrintAfterSale;
     const nextReqLogin = patch.requireLoginOnStart !== undefined ? Boolean(patch.requireLoginOnStart) : current.requireLoginOnStart;
+    const nextSetupCompleted =
+      patch.setupCompleted !== undefined
+        ? Boolean(patch.setupCompleted)
+        : current.setupCompleted !== false;
     const nextPrintTemplate: PrintTemplateSettings = {
       ...current.printTemplate,
       ...(patch.printTemplate || {}),
@@ -1421,7 +1476,7 @@ export class StoreDatabase {
         `UPDATE store_settings SET
           store_name = ?, activity_id = ?, phone = ?, address = ?, tax_number = ?, receipt_footer = ?,
           vat_percent = ?, allow_negative_stock = ?, auto_print_after_sale = ?, require_login_on_start = ?,
-          print_template_json = ?, loyalty_config_json = ?, mysql_config_json = ?
+          setup_completed = ?, print_template_json = ?, loyalty_config_json = ?, mysql_config_json = ?
          WHERE id = 1`
       )
       .run(
@@ -1435,6 +1490,7 @@ export class StoreDatabase {
         nextAllowNeg ? 1 : 0,
         nextAutoPrint ? 1 : 0,
         nextReqLogin ? 1 : 0,
+        nextSetupCompleted ? 1 : 0,
         JSON.stringify(nextPrintTemplate),
         JSON.stringify(nextLoyalty),
         JSON.stringify(nextMysql)
@@ -1534,7 +1590,26 @@ export class StoreDatabase {
     };
   }
 
-  public getServerRuntimeInfo(connectedTerminals: number): ServerRuntimeInfo {
+  public listLocalSqliteDatabases(): string[] {
+    const names = new Set<string>([path.basename(DB_PATH)]);
+    try {
+      if (fs.existsSync(DATA_DIR)) {
+        for (const entry of fs.readdirSync(DATA_DIR, { withFileTypes: true })) {
+          if (entry.isFile() && entry.name.toLowerCase().endsWith('.db')) {
+            names.add(entry.name);
+          }
+        }
+      }
+    } catch {
+      // Fallback to active DB filename only
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, 'en'));
+  }
+
+  public getServerRuntimeInfo(
+    connectedTerminals: number,
+    includeSensitivePaths = false
+  ): ServerRuntimeInfo {
     const settings = this.getSettings();
     let sqliteSizeKb = 0;
     try {
@@ -1546,12 +1621,16 @@ export class StoreDatabase {
     const prodCountRow = this.db.prepare('SELECT COUNT(*) as c FROM products').get() as { c: number };
     const invCountRow = this.db.prepare('SELECT COUNT(*) as c FROM invoices').get() as { c: number };
 
+    const safeSqliteName = includeSensitivePaths
+      ? path.relative(process.cwd(), DB_PATH) || path.basename(DB_PATH)
+      : path.basename(DB_PATH);
+
     return {
       nodeVersion: process.version,
       uptimeSec: Math.floor(process.uptime()),
       port: Number(process.env.PORT || 3000),
       dbDriver: settings.dbDriver,
-      sqlitePath: path.relative(process.cwd(), DB_PATH) || DB_PATH,
+      sqlitePath: safeSqliteName,
       sqliteSizeKb,
       sqliteWal: String(walRow).toLowerCase() === 'wal',
       mysqlConfig: settings.mysqlConfig,
@@ -2115,7 +2194,10 @@ export class StoreDatabase {
               store_credit_balance: number;
             }
           | undefined;
-        if (customerRow) customerName = customerRow.name;
+        if (!customerRow) {
+          throw new Error('العميل المختار غير موجود في النظام.');
+        }
+        customerName = customerRow.name;
       }
 
       let subtotal = 0;
@@ -2269,20 +2351,78 @@ export class StoreDatabase {
       }
       const remainingToSettle = Number(Math.max(0, grandTotal - storeCreditUsed).toFixed(2));
 
-      // Build normalized allocations (either explicit split allocations or single method/treasury)
-      const rawAllocations =
-        remainingToSettle <= 0.001
-          ? []
-          : Array.isArray(input.allocations) && input.allocations.length > 0
-            ? input.allocations.filter((a) => Number(a.amount) > 0)
-            : [
-                {
-                  treasuryId: input.treasuryId || null,
-                  method: (input.paymentMethod === 'split' ? 'cash' : input.paymentMethod) as Exclude<PaymentMethod, 'split'>,
-                  amount: remainingToSettle,
-                  referenceCode: input.paymentRef || '',
-                },
-              ];
+      // Strict guard: walk-in cash customer cannot have credit or partial unpaid balance
+      if (!input.customerId && remainingToSettle > 0.001) {
+        if (input.paymentMethod === 'credit') {
+          throw new Error('لا يمكن البيع آجل لعميل نقدي سريع — يرجى اختيار عميل مسجل.');
+        }
+        if (
+          Array.isArray(input.allocations) &&
+          input.allocations.some((a) => a.method === 'credit' && Number(a.amount) > 0)
+        ) {
+          throw new Error('لا يمكن ترحيل رصيد آجل لعميل نقدي سريع — يرجى اختيار عميل مسجل.');
+        }
+        if (
+          (!input.allocations || input.allocations.length === 0) &&
+          input.paidAmount !== undefined &&
+          Number.isFinite(Number(input.paidAmount)) &&
+          roundMoney(Number(input.paidAmount)) < roundMoney(remainingToSettle - 0.01)
+        ) {
+          throw new Error(
+            'لا يمكن ترك باقي غير مدفوع من الفاتورة لعميل نقدي سريع — يجب تحصيل كامل المبلغ أو اختيار عميل مسجل.'
+          );
+        }
+      }
+
+      // Build normalized allocations (supports explicit split allocations, registered customer auto-credit remainder, or single payment)
+      let rawAllocations: Array<{
+        treasuryId?: string | null;
+        method: Exclude<PaymentMethod, 'split'>;
+        amount: number;
+        referenceCode?: string;
+      }> = [];
+
+      if (remainingToSettle > 0.001) {
+        if (Array.isArray(input.allocations) && input.allocations.length > 0) {
+          rawAllocations = input.allocations.filter((a) => Number(a.amount) > 0);
+        } else if (
+          input.customerId &&
+          input.paymentMethod !== 'credit' &&
+          input.paymentMethod !== 'split' &&
+          input.paidAmount !== undefined &&
+          Number.isFinite(Number(input.paidAmount)) &&
+          roundMoney(Math.max(0, Number(input.paidAmount))) < roundMoney(remainingToSettle - 0.01)
+        ) {
+          const settledNow = roundMoney(Math.max(0, Number(input.paidAmount)));
+          const creditRemainder = roundMoney(remainingToSettle - settledNow);
+          if (settledNow > 0.001) {
+            rawAllocations.push({
+              treasuryId: input.treasuryId || null,
+              method: input.paymentMethod,
+              amount: settledNow,
+              referenceCode: input.paymentRef || '',
+            });
+          }
+          rawAllocations.push({
+            treasuryId: null,
+            method: 'credit',
+            amount: creditRemainder,
+            referenceCode: 'ترحيل باقي الفاتورة آجل',
+          });
+        } else {
+          rawAllocations = [
+            {
+              treasuryId: input.treasuryId || null,
+              method: (input.paymentMethod === 'split' ? 'cash' : input.paymentMethod) as Exclude<
+                PaymentMethod,
+                'split'
+              >,
+              amount: remainingToSettle,
+              referenceCode: input.paymentRef || '',
+            },
+          ];
+        }
+      }
 
       if (remainingToSettle > 0.001 && rawAllocations.length === 0) {
         throw new Error('يجب تحديد خزينة وطريقة سداد صالحة لقيمة الفاتورة.');
@@ -2343,11 +2483,16 @@ export class StoreDatabase {
 
       const settledSum = Number((remainingToSettle - creditPortion).toFixed(2));
       const paidAmount =
-        effectiveMethod === 'cash' && input.paidAmount !== undefined
-          ? Number(input.paidAmount)
+        creditPortion === 0 &&
+        effectiveMethod === 'cash' &&
+        input.paidAmount !== undefined &&
+        Number.isFinite(Number(input.paidAmount))
+          ? roundMoney(Math.max(remainingToSettle, Number(input.paidAmount)))
           : settledSum;
       const changeAmount =
-        effectiveMethod === 'cash' ? Number(Math.max(0, paidAmount - remainingToSettle).toFixed(2)) : 0;
+        creditPortion === 0 && effectiveMethod === 'cash'
+          ? roundMoney(Math.max(0, paidAmount - remainingToSettle))
+          : 0;
 
       const combinedRef =
         resolvedAllocations
@@ -2522,6 +2667,666 @@ export class StoreDatabase {
 
     return {
       invoice: this.getInvoiceById(invId)!,
+      updatedProducts,
+      movements,
+    };
+  }
+
+  public updateSaleInvoice(
+    invoiceId: string,
+    input: {
+      items: Array<{
+        productId: string;
+        quantity: number;
+        discountAmount?: number;
+        priceTier?: PriceTier;
+        unitSalePrice?: number;
+      }>;
+      customerId?: string | null;
+      paymentMethod: PaymentMethod;
+      treasuryId?: string | null;
+      allocations?: Array<{
+        treasuryId?: string | null;
+        method: Exclude<PaymentMethod, 'split'>;
+        amount: number;
+        referenceCode?: string;
+      }>;
+      paymentRef?: string;
+      invoiceDiscount?: number;
+      paidAmount?: number;
+      cashierName?: string;
+      terminalName?: string;
+      notes?: string;
+      dueDate?: string | null;
+      applyPromotion?: boolean;
+      redeemLoyaltyPoints?: number;
+      useStoreCredit?: boolean;
+    }
+  ): { invoice: Invoice; updatedProducts: Product[]; movements: StockMovement[] } {
+    const existing = this.getInvoiceById(invoiceId);
+    if (!existing) throw new Error('الفاتورة غير موجودة.');
+    if (
+      existing.status !== 'completed' ||
+      Number(existing.returnedTotal || 0) > 0.001 ||
+      (existing.returns && existing.returns.length > 0)
+    ) {
+      throw new Error('لا يمكن تعديل فاتورة تم تسجيل مرتجع عليها.');
+    }
+    if (!input.items || input.items.length === 0) {
+      throw new Error('الفاتورة لا تحتوي على أي أصناف.');
+    }
+
+    const license = this.getLicenseStatus();
+    if (!license.valid) {
+      throw new Error(`تعذر تعديل الفاتورة: ${license.reason}`);
+    }
+
+    const settings = this.getSettings();
+    const loyaltyCfg = settings.loyaltyConfig || DEFAULT_LOYALTY_CONFIG;
+    const paymentCfg = this.getPaymentConfig();
+    const now = new Date().toISOString();
+    const terminalName = (input.terminalName || existing.terminalName || 'محرر الفواتير').trim();
+    const cashierName = (input.cashierName || existing.cashierName || 'الكاشير').trim();
+
+    const updatedProducts: Product[] = [];
+    const movements: StockMovement[] = [];
+    const allTreasuries = this.getTreasuries();
+    const defaultTreasuryForMethod = (m: Exclude<PaymentMethod, 'split'>): TreasuryAccount | null => {
+      const typeMap: Record<string, TreasuryType> = {
+        cash: 'cash_drawer',
+        instapay: 'instapay',
+        vodafone_cash: 'wallet',
+        card: 'bank_pos',
+      };
+      const tType = typeMap[m];
+      if (!tType) return null;
+      return (
+        allTreasuries.find((t) => t.active && t.type === tType && t.isDefault) ||
+        allTreasuries.find((t) => t.active && t.type === tType) ||
+        null
+      );
+    };
+
+    const tx = this.db.transaction(() => {
+      // 1) Reverse previous stock deductions & batches
+      const oldQtyByProd = new Map<string, number>();
+      for (const oldItem of existing.items) {
+        oldQtyByProd.set(
+          oldItem.productId,
+          Number(((oldQtyByProd.get(oldItem.productId) || 0) + oldItem.quantity).toFixed(3))
+        );
+        const prod = this.getProductById(oldItem.productId);
+        if (prod) {
+          const restoredStock = Number((prod.stockQty + oldItem.quantity).toFixed(3));
+          this.db
+            .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?')
+            .run(restoredStock, now, prod.id);
+          this.batchRepo.restoreBatchQty(prod.id, oldItem.quantity);
+        }
+      }
+
+      // 2) Reverse previous treasury allocations
+      const prevAllocs =
+        existing.allocations && existing.allocations.length > 0
+          ? existing.allocations.map((a) => ({
+              treasuryId: a.treasuryId,
+              method: a.method,
+              netAmt: Number((a.amount - a.feeAmount).toFixed(2)),
+              grossAmt: Number(a.amount),
+            }))
+          : this.resolveNormalizedAllocations(existing).map((a) => ({
+              treasuryId: defaultTreasuryForMethod(a.method)?.id || null,
+              method: a.method,
+              netAmt: Number((a.amount - a.feeAmount).toFixed(2)),
+              grossAmt: Number(a.amount),
+            }));
+
+      const prevCreditPortion = Number(
+        prevAllocs
+          .filter((a) => a.method === 'credit')
+          .reduce((s, a) => s + a.grossAmt, 0)
+          .toFixed(2)
+      );
+
+      for (const a of prevAllocs) {
+        if (a.method === 'credit') continue;
+        const trId = a.treasuryId || defaultTreasuryForMethod(a.method)?.id || null;
+        if (trId) {
+          this.db
+            .prepare('UPDATE treasuries SET current_balance = ROUND(current_balance - ?, 2), updated_at = ? WHERE id = ?')
+            .run(a.netAmt, now, trId);
+        }
+      }
+
+      // 3) Reverse previous customer stats (purchases, balance_due, loyalty, store_credit)
+      if (existing.customerId) {
+        const oldCust = this.db
+          .prepare('SELECT balance_due, total_purchases, loyalty_points, store_credit_balance FROM customers WHERE id = ?')
+          .get(existing.customerId) as
+          | {
+              balance_due: number;
+              total_purchases: number;
+              loyalty_points: number;
+              store_credit_balance: number;
+            }
+          | undefined;
+        if (oldCust) {
+          const revPurchases = Number(Math.max(0, Number(oldCust.total_purchases || 0) - existing.grandTotal).toFixed(2));
+          const revDue = Number(Math.max(0, Number(oldCust.balance_due || 0) - prevCreditPortion).toFixed(2));
+          const revPoints = Number(
+            Math.max(
+              0,
+              Number(oldCust.loyalty_points || 0) -
+                Number(existing.loyaltyPointsEarned || 0) +
+                Number(existing.loyaltyPointsRedeemed || 0)
+            ).toFixed(2)
+          );
+          const revStoreCredit = Number(
+            (Number(oldCust.store_credit_balance || 0) + Number(existing.storeCreditUsed || 0)).toFixed(2)
+          );
+          this.db
+            .prepare(
+              `UPDATE customers
+               SET total_purchases = ?, balance_due = ?, loyalty_points = ?, store_credit_balance = ?
+               WHERE id = ?`
+            )
+            .run(revPurchases, revDue, revPoints, revStoreCredit, existing.customerId);
+        }
+      }
+
+      // 4) Clear previous item & payment allocation/transaction rows
+      this.db.prepare('DELETE FROM invoice_items WHERE invoice_id = ?').run(invoiceId);
+      this.db.prepare('DELETE FROM invoice_payment_allocations WHERE invoice_id = ?').run(invoiceId);
+      this.db.prepare('DELETE FROM payment_transactions WHERE invoice_id = ?').run(invoiceId);
+
+      // 5) Resolve new customer (after reversal so balances/points reflect pre-invoice state)
+      let customerName = 'عميل نقدي سريع';
+      let customerRow:
+        | {
+            id: string;
+            name: string;
+            balance_due: number;
+            credit_limit: number;
+            loyalty_points: number;
+            store_credit_balance: number;
+          }
+        | undefined;
+      if (input.customerId) {
+        customerRow = this.db
+          .prepare('SELECT id, name, balance_due, credit_limit, loyalty_points, store_credit_balance FROM customers WHERE id = ?')
+          .get(input.customerId) as
+          | {
+              id: string;
+              name: string;
+              balance_due: number;
+              credit_limit: number;
+              loyalty_points: number;
+              store_credit_balance: number;
+            }
+          | undefined;
+        if (!customerRow) {
+          throw new Error('العميل المختار غير موجود في النظام.');
+        }
+        customerName = customerRow.name;
+      }
+
+      // 6) Resolve & apply new items
+      let subtotal = 0;
+      let itemDiscounts = 0;
+      let totalCostAtSale = 0;
+      const resolvedItems: Array<InvoiceItem & { category: string }> = [];
+      const newQtyByProd = new Map<string, number>();
+
+      for (const reqItem of input.items) {
+        const qty = Number(reqItem.quantity);
+        if (!Number.isFinite(qty) || qty <= 0) throw new Error('الكمية يجب أن تكون أكبر من صفر.');
+
+        const prod = this.getProductById(reqItem.productId);
+        if (!prod) throw new Error('أحد الأصناف غير موجود.');
+        if (!settings.allowNegativeStock && prod.stockQty < qty) {
+          throw new Error(`الكمية المتاحة من "${prod.name}" هي (${prod.stockQty} ${prod.unit}) فقط.`);
+        }
+
+        const requestedTier: PriceTier =
+          reqItem.priceTier === 'wholesale' ||
+          reqItem.priceTier === 'half_wholesale' ||
+          reqItem.priceTier === 'custom'
+            ? reqItem.priceTier
+            : 'retail';
+
+        let resolvedUnitPrice = prod.currentSalePrice;
+        let resolvedTier: PriceTier = requestedTier;
+
+        if (reqItem.unitSalePrice !== undefined && reqItem.unitSalePrice !== null) {
+          const overrideNum = Number(reqItem.unitSalePrice);
+          if (!Number.isFinite(overrideNum) || overrideNum < 0) {
+            throw new Error(`سعر البيع للصنف "${prod.name}" غير صالح.`);
+          }
+          resolvedUnitPrice = Number(overrideNum.toFixed(2));
+          if (resolvedTier === 'retail' && Math.abs(resolvedUnitPrice - prod.currentSalePrice) > 0.01) {
+            resolvedTier = 'custom';
+          }
+        } else if (requestedTier === 'wholesale') {
+          resolvedUnitPrice = prod.wholesalePrice > 0 ? prod.wholesalePrice : prod.currentSalePrice;
+        } else if (requestedTier === 'half_wholesale') {
+          resolvedUnitPrice = prod.halfWholesalePrice > 0 ? prod.halfWholesalePrice : prod.currentSalePrice;
+        } else {
+          resolvedUnitPrice = prod.currentSalePrice;
+        }
+
+        const nextStock = Number((prod.stockQty - qty).toFixed(3));
+        this.db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?').run(nextStock, now, prod.id);
+        this.batchRepo.consumeFefoBatches(prod.id, qty);
+
+        newQtyByProd.set(prod.id, Number(((newQtyByProd.get(prod.id) || 0) + qty).toFixed(3)));
+
+        const oldCostItem = existing.items.find((it) => it.productId === prod.id);
+        const unitCostAtSale = oldCostItem ? oldCostItem.unitCostAtSale : prod.currentCostPrice;
+        const disc = Math.max(0, Number(reqItem.discountAmount || 0));
+        const gross = Number((resolvedUnitPrice * qty).toFixed(2));
+        const cappedDisc = Math.min(gross, disc);
+        const lineTotal = Number(Math.max(0, gross - cappedDisc).toFixed(2));
+        const lineCost = Number((unitCostAtSale * qty).toFixed(2));
+        const lineProfit = Number((lineTotal - lineCost).toFixed(2));
+
+        subtotal += gross;
+        itemDiscounts += cappedDisc;
+        totalCostAtSale += lineCost;
+
+        resolvedItems.push({
+          id: `item-${crypto.randomBytes(4).toString('hex')}`,
+          invoiceId,
+          productId: prod.id,
+          productName: prod.name,
+          category: prod.category,
+          activityId: prod.activityId,
+          unit: prod.unit,
+          quantity: qty,
+          returnedQuantity: 0,
+          unitCostAtSale,
+          unitSalePrice: resolvedUnitPrice,
+          priceTier: resolvedTier,
+          discountAmount: cappedDisc,
+          lineTotal,
+          lineProfit,
+        });
+      }
+
+      // Record net stock movements for changed products (additions, quantity edits, or removals)
+      const affectedProductIds = new Set<string>([...oldQtyByProd.keys(), ...newQtyByProd.keys()]);
+      for (const pid of affectedProductIds) {
+        const oldQ = oldQtyByProd.get(pid) || 0;
+        const newQ = newQtyByProd.get(pid) || 0;
+        const netStockDelta = Number((oldQ - newQ).toFixed(3));
+        const prodAfter = this.getProductById(pid);
+        if (!prodAfter) continue;
+        if (Math.abs(netStockDelta) > 0.0001) {
+          const moveId = `mv-${crypto.randomBytes(4).toString('hex')}`;
+          this.db
+            .prepare(
+              `INSERT INTO stock_movements (id, product_id, product_name, delta_qty, after_qty, reason, terminal_name, actor_name, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              moveId,
+              prodAfter.id,
+              prodAfter.name,
+              netStockDelta,
+              prodAfter.stockQty,
+              `تعديل فاتورة بيع ${existing.invoiceNumber}`,
+              terminalName,
+              cashierName,
+              now
+            );
+          updatedProducts.push(prodAfter);
+          movements.push(this.getMovementById(moveId)!);
+        }
+      }
+
+      const afterItemDiscTotal = Number(Math.max(0, subtotal - itemDiscounts).toFixed(2));
+
+      let promotionDiscount = 0;
+      if (input.applyPromotion) {
+        const promoEval = findBestPromotion(
+          this.batchRepo.listPromotions(),
+          resolvedItems.map((it) => ({
+            productId: it.productId,
+            category: it.category,
+            quantity: it.quantity,
+            unitPrice: it.unitSalePrice,
+            lineTotal: it.lineTotal,
+          })),
+          existing.createdAt
+        );
+        promotionDiscount = Math.min(afterItemDiscTotal, promoEval.discountAmount);
+      }
+
+      const afterPromo = Number(Math.max(0, afterItemDiscTotal - promotionDiscount).toFixed(2));
+      const invDiscount = Number(Math.min(afterPromo, Math.max(0, Number(input.invoiceDiscount || 0))).toFixed(2));
+      const afterManualInvDisc = Number(Math.max(0, afterPromo - invDiscount).toFixed(2));
+
+      let loyaltyPointsRedeemed = 0;
+      let loyaltyDiscount = 0;
+      const reqRedeemPoints = Number(input.redeemLoyaltyPoints || 0);
+      if (reqRedeemPoints > 0 && customerRow && loyaltyCfg.enabled) {
+        const availPoints = Number(customerRow.loyalty_points || 0);
+        if (reqRedeemPoints > availPoints) {
+          throw new Error(`نقاط الولاء المطلوبة (${reqRedeemPoints}) أكبر من رصيد العميل (${availPoints}).`);
+        }
+        if (reqRedeemPoints < loyaltyCfg.minRedeemPoints) {
+          throw new Error(`الحد الأدنى لاستبدال النقاط هو ${loyaltyCfg.minRedeemPoints} نقطة.`);
+        }
+        const pointVal = Math.max(0.01, Number(loyaltyCfg.pointValueEgp || 1));
+        const maxRedeemableEgp = afterManualInvDisc;
+        const requestedEgp = Number((reqRedeemPoints * pointVal).toFixed(2));
+        loyaltyDiscount = Number(Math.min(maxRedeemableEgp, requestedEgp).toFixed(2));
+        loyaltyPointsRedeemed = Number(Math.min(availPoints, Math.ceil(loyaltyDiscount / pointVal)).toFixed(2));
+      }
+
+      const discountTotal = Number((itemDiscounts + promotionDiscount + invDiscount + loyaltyDiscount).toFixed(2));
+      const grandTotal = Number(Math.max(0, subtotal - discountTotal).toFixed(2));
+      const totalProfit = Number((grandTotal - totalCostAtSale).toFixed(2));
+
+      let storeCreditUsed = 0;
+      if (input.useStoreCredit && customerRow && Number(customerRow.store_credit_balance || 0) > 0 && grandTotal > 0) {
+        storeCreditUsed = Number(Math.min(grandTotal, Number(customerRow.store_credit_balance || 0)).toFixed(2));
+      }
+      const remainingToSettle = Number(Math.max(0, grandTotal - storeCreditUsed).toFixed(2));
+
+      if (!input.customerId && remainingToSettle > 0.001) {
+        if (input.paymentMethod === 'credit') {
+          throw new Error('لا يمكن البيع آجل لعميل نقدي سريع — يرجى اختيار عميل مسجل.');
+        }
+        if (
+          Array.isArray(input.allocations) &&
+          input.allocations.some((a) => a.method === 'credit' && Number(a.amount) > 0)
+        ) {
+          throw new Error('لا يمكن ترحيل رصيد آجل لعميل نقدي سريع — يرجى اختيار عميل مسجل.');
+        }
+        if (
+          (!input.allocations || input.allocations.length === 0) &&
+          input.paidAmount !== undefined &&
+          Number.isFinite(Number(input.paidAmount)) &&
+          roundMoney(Number(input.paidAmount)) < roundMoney(remainingToSettle - 0.01)
+        ) {
+          throw new Error(
+            'لا يمكن ترك باقي غير مدفوع من الفاتورة لعميل نقدي سريع — يجب تحصيل كامل المبلغ أو خصم الفكة أو اختيار عميل مسجل.'
+          );
+        }
+      }
+
+      let rawAllocations: Array<{
+        treasuryId?: string | null;
+        method: Exclude<PaymentMethod, 'split'>;
+        amount: number;
+        referenceCode?: string;
+      }> = [];
+
+      if (remainingToSettle > 0.001) {
+        if (Array.isArray(input.allocations) && input.allocations.length > 0) {
+          rawAllocations = input.allocations.filter((a) => Number(a.amount) > 0);
+        } else if (
+          input.customerId &&
+          input.paymentMethod !== 'credit' &&
+          input.paymentMethod !== 'split' &&
+          input.paidAmount !== undefined &&
+          Number.isFinite(Number(input.paidAmount)) &&
+          roundMoney(Math.max(0, Number(input.paidAmount))) < roundMoney(remainingToSettle - 0.01)
+        ) {
+          const settledNow = roundMoney(Math.max(0, Number(input.paidAmount)));
+          const creditRemainder = roundMoney(remainingToSettle - settledNow);
+          if (settledNow > 0.001) {
+            rawAllocations.push({
+              treasuryId: input.treasuryId || null,
+              method: input.paymentMethod,
+              amount: settledNow,
+              referenceCode: input.paymentRef || '',
+            });
+          }
+          rawAllocations.push({
+            treasuryId: null,
+            method: 'credit',
+            amount: creditRemainder,
+            referenceCode: 'ترحيل باقي الفاتورة آجل',
+          });
+        } else {
+          rawAllocations = [
+            {
+              treasuryId: input.treasuryId || null,
+              method: (input.paymentMethod === 'split' ? 'cash' : input.paymentMethod) as Exclude<
+                PaymentMethod,
+                'split'
+              >,
+              amount: remainingToSettle,
+              referenceCode: input.paymentRef || '',
+            },
+          ];
+        }
+      }
+
+      if (remainingToSettle > 0.001 && rawAllocations.length === 0) {
+        throw new Error('يجب تحديد خزينة وطريقة سداد صالحة لقيمة الفاتورة.');
+      }
+
+      const allocSum = Number(rawAllocations.reduce((s, a) => s + Number(a.amount || 0), 0).toFixed(2));
+      if (Math.abs(allocSum - remainingToSettle) > 0.05) {
+        throw new Error(
+          `مجموع توزيع الخزائن (${allocSum.toFixed(2)} ج.م) لا يساوي المتبقي المطلوب تحصيله (${remainingToSettle.toFixed(2)} ج.م).`
+        );
+      }
+
+      const resolvedAllocations: InvoicePaymentAllocation[] = rawAllocations.map((a) => {
+        const method = a.method;
+        const tr =
+          method === 'credit'
+            ? null
+            : (a.treasuryId ? allTreasuries.find((t) => t.id === a.treasuryId) : null) ||
+              defaultTreasuryForMethod(method);
+        const amt = Number(Number(a.amount).toFixed(2));
+        const fee = method === 'card' ? Number(((amt * paymentCfg.cardFeePercent) / 100).toFixed(2)) : 0;
+        return {
+          id: `alloc-${crypto.randomBytes(4).toString('hex')}`,
+          invoiceId,
+          treasuryId: tr?.id || null,
+          treasuryName:
+            method === 'credit'
+              ? 'حساب عميل آجل'
+              : tr?.name ||
+                (method === 'cash'
+                  ? 'درج النقدية'
+                  : method === 'instapay'
+                    ? 'إنستا باي'
+                    : method === 'vodafone_cash'
+                      ? 'محفظة إلكترونية'
+                      : 'ماكينة فيزا'),
+          method,
+          amount: amt,
+          feeAmount: fee,
+          referenceCode: (a.referenceCode || '').trim(),
+        };
+      });
+
+      const creditPortion = Number(
+        resolvedAllocations
+          .filter((a) => a.method === 'credit')
+          .reduce((s, a) => s + a.amount, 0)
+          .toFixed(2)
+      );
+      if (creditPortion > 0 && !input.customerId) {
+        throw new Error('يجب اختيار عميل مسجل لترحيل الجزء الآجل على حسابه.');
+      }
+
+      const effectiveMethod: PaymentMethod =
+        resolvedAllocations.length > 1 || input.paymentMethod === 'split'
+          ? 'split'
+          : resolvedAllocations[0]?.method || input.paymentMethod;
+
+      const settledSum = Number((remainingToSettle - creditPortion).toFixed(2));
+      const paidAmount =
+        creditPortion === 0 &&
+        effectiveMethod === 'cash' &&
+        input.paidAmount !== undefined &&
+        Number.isFinite(Number(input.paidAmount))
+          ? roundMoney(Math.max(remainingToSettle, Number(input.paidAmount)))
+          : settledSum;
+      const changeAmount =
+        creditPortion === 0 && effectiveMethod === 'cash'
+          ? roundMoney(Math.max(0, paidAmount - remainingToSettle))
+          : 0;
+
+      const combinedRef =
+        resolvedAllocations
+          .map((a) => a.referenceCode)
+          .filter(Boolean)
+          .join(' | ') ||
+        input.paymentRef?.trim() ||
+        '';
+
+      const dueDate =
+        creditPortion > 0
+          ? input.dueDate && String(input.dueDate).trim()
+            ? String(input.dueDate).trim().slice(0, 10)
+            : existing.dueDate || new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().slice(0, 10)
+          : null;
+
+      const loyaltyPointsEarned =
+        customerRow && loyaltyCfg.enabled && grandTotal > 0
+          ? Math.floor(grandTotal / Math.max(1, Number(loyaltyCfg.earnRateEgpPerPoint || 50)))
+          : 0;
+
+      this.db
+        .prepare(
+          `UPDATE invoices
+           SET customer_id = ?, customer_name = ?, payment_method = ?, payment_ref = ?,
+               subtotal = ?, discount_total = ?, grand_total = ?, total_cost_at_sale = ?,
+               total_profit = ?, paid_amount = ?, change_amount = ?, due_date = ?,
+               loyalty_points_earned = ?, loyalty_points_redeemed = ?, store_credit_used = ?,
+               promotion_discount = ?, notes = ?
+           WHERE id = ?`
+        )
+        .run(
+          input.customerId || null,
+          customerName,
+          effectiveMethod,
+          combinedRef,
+          Number(subtotal.toFixed(2)),
+          discountTotal,
+          grandTotal,
+          Number(totalCostAtSale.toFixed(2)),
+          totalProfit,
+          paidAmount,
+          changeAmount,
+          dueDate,
+          loyaltyPointsEarned,
+          loyaltyPointsRedeemed,
+          storeCreditUsed,
+          promotionDiscount,
+          input.notes !== undefined ? String(input.notes).trim() : existing.notes,
+          invoiceId
+        );
+
+      const insItem = this.db.prepare(
+        `INSERT INTO invoice_items (id, invoice_id, product_id, product_name, activity_id, unit, quantity, returned_quantity, unit_cost_at_sale, unit_sale_price, price_tier, discount_amount, line_total, line_profit)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const item of resolvedItems) {
+        insItem.run(
+          item.id,
+          invoiceId,
+          item.productId,
+          item.productName,
+          item.activityId,
+          item.unit,
+          item.quantity,
+          item.unitCostAtSale,
+          item.unitSalePrice,
+          item.priceTier || 'retail',
+          item.discountAmount,
+          item.lineTotal,
+          item.lineProfit
+        );
+      }
+
+      if (input.customerId && customerRow) {
+        if (
+          creditPortion > 0 &&
+          Number(customerRow.credit_limit) > 0 &&
+          Number(customerRow.balance_due) + creditPortion > Number(customerRow.credit_limit)
+        ) {
+          throw new Error(
+            `تجاوز الحد الائتماني المسموح للعميل (${Number(customerRow.credit_limit).toFixed(2)} ج.م). الرصيد المتبقي بعد الفاتورة سيتخطى الحد.`
+          );
+        }
+        const nextPoints = Number(
+          Math.max(0, Number(customerRow.loyalty_points || 0) - loyaltyPointsRedeemed + loyaltyPointsEarned).toFixed(2)
+        );
+        const nextStoreCredit = Number(
+          Math.max(0, Number(customerRow.store_credit_balance || 0) - storeCreditUsed).toFixed(2)
+        );
+        this.db
+          .prepare(
+            `UPDATE customers
+             SET total_purchases = ROUND(total_purchases + ?, 2),
+                 balance_due = ROUND(balance_due + ?, 2),
+                 loyalty_points = ?,
+                 store_credit_balance = ?,
+                 last_purchase_at = ?
+             WHERE id = ?`
+          )
+          .run(grandTotal, creditPortion, nextPoints, nextStoreCredit, now, input.customerId);
+      }
+
+      const insAlloc = this.db.prepare(
+        `INSERT INTO invoice_payment_allocations (id, invoice_id, treasury_id, treasury_name, method, amount, fee_amount, reference_code)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      const insTx = this.db.prepare(
+        `INSERT INTO payment_transactions (id, invoice_id, invoice_number, treasury_id, treasury_name, method, provider, amount, fee_amount, net_amount, reference_code, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      const updTreasury = this.db.prepare(
+        `UPDATE treasuries SET current_balance = ROUND(current_balance + ?, 2), updated_at = ? WHERE id = ?`
+      );
+
+      for (const alloc of resolvedAllocations) {
+        insAlloc.run(
+          alloc.id,
+          invoiceId,
+          alloc.treasuryId,
+          alloc.treasuryName,
+          alloc.method,
+          alloc.amount,
+          alloc.feeAmount,
+          alloc.referenceCode
+        );
+        const netAmt = Number((alloc.amount - alloc.feeAmount).toFixed(2));
+        insTx.run(
+          `tx-${crypto.randomBytes(4).toString('hex')}`,
+          invoiceId,
+          existing.invoiceNumber,
+          alloc.treasuryId,
+          alloc.treasuryName,
+          alloc.method,
+          alloc.treasuryName,
+          alloc.amount,
+          alloc.feeAmount,
+          netAmt,
+          alloc.referenceCode,
+          alloc.method === 'credit' ? 'pending' : 'settled',
+          existing.createdAt
+        );
+        if (alloc.treasuryId && alloc.method !== 'credit') {
+          updTreasury.run(netAmt, now, alloc.treasuryId);
+        }
+      }
+
+      this.recomputeChainFromAuthorizedMutation();
+    });
+
+    tx();
+
+    return {
+      invoice: this.getInvoiceById(invoiceId)!,
       updatedProducts,
       movements,
     };
@@ -3058,6 +3863,7 @@ export class StoreDatabase {
   public addCustomer(input: {
     name: string;
     phone: string;
+    openingBalance?: number;
     creditLimit?: number;
     defaultPriceTier?: Exclude<PriceTier, 'custom'>;
     defaultDiscountPercent?: number;
@@ -3071,6 +3877,7 @@ export class StoreDatabase {
     patch: {
       name?: string;
       phone?: string;
+      openingBalance?: number;
       creditLimit?: number;
       defaultPriceTier?: Exclude<PriceTier, 'custom'>;
       defaultDiscountPercent?: number;
@@ -3149,13 +3956,19 @@ export class StoreDatabase {
     return this.partnersRepo.getSuppliers();
   }
 
-  public addSupplier(input: { name: string; phone: string; category: string; notes?: string }): Supplier {
+  public addSupplier(input: {
+    name: string;
+    phone: string;
+    category: string;
+    openingBalance?: number;
+    notes?: string;
+  }): Supplier {
     return this.partnersRepo.addSupplier(input);
   }
 
   public updateSupplier(
     id: string,
-    patch: { name?: string; phone?: string; category?: string; notes?: string }
+    patch: { name?: string; phone?: string; category?: string; openingBalance?: number; notes?: string }
   ): Supplier {
     return this.partnersRepo.updateSupplier(id, patch);
   }
@@ -3327,8 +4140,16 @@ export class StoreDatabase {
       }
     }
 
-    if (actorContext?.actorUserId && actorContext.actorUserId === userId && patch.active === false) {
-      throw new Error('لا يمكنك تعطيل حسابك الشخصي أثناء الجلسة النشطة.');
+    if (actorContext?.actorUserId && actorContext.actorUserId === userId) {
+      if (patch.active === false) {
+        throw new Error('لا يمكنك تعطيل حسابك الشخصي أثناء الجلسة النشطة.');
+      }
+      if (patch.role !== undefined && patch.role !== existing.role) {
+        throw new Error('لا يمكنك تعديل الدور الوظيفي لحسابك الشخصي.');
+      }
+      if (patch.customPermissions !== undefined) {
+        throw new Error('لا يمكنك تعديل صلاحياتك الفردية أثناء الجلسة النشطة.');
+      }
     }
 
     if (userId === 'usr-owner') {
@@ -3571,19 +4392,7 @@ export class StoreDatabase {
     }
 
     this.failedPinAttempts.delete(attemptKey);
-    const payload = {
-      uid: user.id,
-      role: user.role,
-      tv: user.tokenVersion || 1,
-      iat: now,
-      exp: now + 7 * 24 * 3600 * 1000,
-    };
-    const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-    const sigB64 = crypto
-      .createHmac('sha256', this.getAuthSecret())
-      .update(payloadB64)
-      .digest('base64url');
-    const token = `${payloadB64}.${sigB64}`;
+    const token = this.issueTokenForUser(user);
 
     this.logAudit({
       actorUserId: user.id,
@@ -3595,6 +4404,51 @@ export class StoreDatabase {
     });
 
     return { ok: true, user, token };
+  }
+
+  public issueTokenForUser(user: Pick<StaffUser, 'id' | 'role' | 'tokenVersion'>): string {
+    const now = Date.now();
+    const payload = {
+      uid: user.id,
+      role: user.role,
+      tv: user.tokenVersion || 1,
+      jti: crypto.randomBytes(12).toString('hex'),
+      iat: now,
+      exp: now + 7 * 24 * 3600 * 1000,
+    };
+    const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const sigB64 = crypto
+      .createHmac('sha256', this.getAuthSecret())
+      .update(payloadB64)
+      .digest('base64url');
+    return `${payloadB64}.${sigB64}`;
+  }
+
+  public revokeAuthToken(token: string): void {
+    try {
+      const parts = token.split('.');
+      if (parts.length !== 2) return;
+      const [payloadB64, sigB64] = parts;
+      const expectedSig = crypto
+        .createHmac('sha256', this.getAuthSecret())
+        .update(payloadB64)
+        .digest('base64url');
+      if (sigB64.length !== expectedSig.length) return;
+      if (!crypto.timingSafeEqual(Buffer.from(sigB64), Buffer.from(expectedSig))) return;
+      const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+        jti?: string;
+        exp?: number;
+      };
+      const now = Date.now();
+      for (const [k, exp] of this.revokedTokenJtis.entries()) {
+        if (exp <= now) this.revokedTokenJtis.delete(k);
+      }
+      if (decoded.jti) {
+        this.revokedTokenJtis.set(decoded.jti, Number(decoded.exp || now + 7 * 24 * 3600 * 1000));
+      }
+    } catch {
+      // Ignore malformed token on logout
+    }
   }
 
   public verifyAuthToken(token: string): StaffUser | null {
@@ -3611,9 +4465,15 @@ export class StoreDatabase {
       const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
         uid: string;
         tv?: number;
+        jti?: string;
         exp: number;
       };
-      if (!decoded.uid || Date.now() > Number(decoded.exp || 0)) return null;
+      const now = Date.now();
+      if (!decoded.uid || now > Number(decoded.exp || 0)) return null;
+      if (decoded.jti) {
+        const revokedExp = this.revokedTokenJtis.get(decoded.jti);
+        if (revokedExp && revokedExp > now) return null;
+      }
       const user = this.getStaffUsers().find((u) => u.id === decoded.uid && u.active);
       if (!user) return null;
       if (Number(decoded.tv || 1) !== Number(user.tokenVersion || 1)) {
@@ -4060,6 +4920,17 @@ export class StoreDatabase {
     return this.purchasesRepo.createPurchaseOrder(input);
   }
 
+  public updatePurchaseOrder(
+    purchaseId: string,
+    input: Parameters<PurchasesAndStocktakeRepository['updatePurchaseOrder']>[1]
+  ): {
+    purchase: PurchaseOrder;
+    updatedProducts: Product[];
+    movements: StockMovement[];
+  } {
+    return this.purchasesRepo.updatePurchaseOrder(purchaseId, input);
+  }
+
   public createPurchaseReturn(
     input: Parameters<PurchasesAndStocktakeRepository['createPurchaseReturn']>[0]
   ): {
@@ -4175,7 +5046,7 @@ export class StoreDatabase {
         name: u.name,
         role: u.role,
         active: u.active,
-        lastLoginAt: u.lastLoginAt,
+        lastLoginAt: isLocked ? null : u.lastLoginAt,
       }));
 
     if (isLocked) {
@@ -4184,6 +5055,7 @@ export class StoreDatabase {
           ...settings,
           mysqlConfig: {
             ...settings.mysqlConfig,
+            user: '',
           },
         },
         paymentConfig: {
@@ -4199,7 +5071,7 @@ export class StoreDatabase {
         },
         treasuries: [],
         templates: [],
-        activities: STORE_ACTIVITIES,
+        activities: this.getActivities(),
         products: [],
         allProducts: [],
         priceHistory: [],
@@ -4212,8 +5084,8 @@ export class StoreDatabase {
         transactions: [],
         movements: [],
         staff: activePublicStaff,
-        rolePermissions: this.getRolePermissions(),
-        currentUser: activePublicStaff[0] || staff[0],
+        rolePermissions: {} as RolePermissionsMap,
+        currentUser: null as unknown as StaffUser,
         license: this.getLicenseStatus(),
         dashboard: {
           todayRevenue: 0,
@@ -4263,7 +5135,7 @@ export class StoreDatabase {
       paymentConfig: this.getPaymentConfig(),
       treasuries: this.getTreasuries(),
       templates: this.getTemplates(),
-      activities: STORE_ACTIVITIES,
+      activities: this.getActivities(),
       products: this.getProducts(settings.activityId),
       allProducts: this.getAllProducts(),
       priceHistory: this.getPriceHistory(),
@@ -4308,9 +5180,10 @@ export class StoreDatabase {
 
   public importProductsBatch(
     rows: Array<Record<string, unknown>>,
-    actorName = 'استيراد Excel'
+    actorName = 'استيراد Excel',
+    options?: ProductImportOptions
   ): DataImportSummary {
-    return this.dataExchangeRepo.importProductsBatch(rows, actorName);
+    return this.dataExchangeRepo.importProductsBatch(rows, actorName, options);
   }
 
   public importCustomersBatch(rows: Array<Record<string, unknown>>): DataImportSummary {
@@ -4765,37 +5638,271 @@ export class StoreDatabase {
     }
   }
 
+  private deleteAllOperationalAndConfigTables(): void {
+    this.db.exec(`
+      DELETE FROM invoice_return_items;
+      DELETE FROM invoice_returns;
+      DELETE FROM purchase_return_items;
+      DELETE FROM purchase_returns;
+      DELETE FROM scheduled_report_digests;
+      DELETE FROM scheduled_report_configs;
+      DELETE FROM sales_quotations;
+      DELETE FROM store_promotions;
+      DELETE FROM product_batches;
+      DELETE FROM custom_report_presets;
+      DELETE FROM recurring_expenses;
+      DELETE FROM equity_drawings;
+      DELETE FROM equity_partners;
+      DELETE FROM security_audit_logs;
+      DELETE FROM document_templates;
+      DELETE FROM invoice_payment_allocations;
+      DELETE FROM treasuries;
+      DELETE FROM store_expenses;
+      DELETE FROM purchase_items;
+      DELETE FROM purchase_orders;
+      DELETE FROM shift_closures;
+      DELETE FROM invoice_items;
+      DELETE FROM invoices;
+      DELETE FROM payment_transactions;
+      DELETE FROM stock_movements;
+      DELETE FROM product_price_history;
+      DELETE FROM products;
+      DELETE FROM customers;
+      DELETE FROM suppliers;
+      DELETE FROM staff_users;
+      DELETE FROM store_settings;
+    `);
+  }
+
+  public resetToEmptyDatabase(
+    input: EmptyDatabaseSetupInput,
+    currentActor?: { id: string; name: string } | null
+  ): {
+    mode: 'empty_only' | 'new_instance_setup';
+    archiveFileName: string | null;
+    user: StaffUser;
+    token: string;
+  } {
+    const mode = input.mode === 'new_instance_setup' ? 'new_instance_setup' : 'empty_only';
+    const cleanNewPin = input.ownerPin !== undefined ? String(input.ownerPin).trim() : '';
+    if (cleanNewPin && !/^\d{4,12}$/.test(cleanNewPin)) {
+      throw new Error('رمز PIN الجديد للمالك يجب أن يتكون من 4 إلى 12 رقماً.');
+    }
+
+    const openingCashBalance = Number(input.openingCashBalance ?? 0);
+    if (!Number.isFinite(openingCashBalance) || openingCashBalance < 0) {
+      throw new Error('الرصيد الافتتاحي للخزينة يجب أن يكون صفراً أو قيمة موجبة صحيحة.');
+    }
+
+    const rawVat = Number(input.vatPercent ?? 0);
+    const vatPercent = Number.isFinite(rawVat) ? Math.max(0, Math.min(30, rawVat)) : 0;
+
+    const existingOwnerRow = this.db
+      .prepare(`SELECT id, name, pin_hash FROM staff_users WHERE role = 'owner' AND active = 1 ORDER BY id ASC LIMIT 1`)
+      .get() as { id: string; name: string; pin_hash: string } | undefined;
+
+    const currentSettings = this.getSettings();
+    const validActivityIds = new Set(STORE_ACTIVITIES.map((a) => a.id));
+    const customActivityName = String(input.customActivityName || '').trim();
+    let customActivities: StoreActivityProfile[] = [];
+    let activityId: StoreActivityId = 'grocery';
+
+    if (customActivityName) {
+      const customId: StoreActivityId =
+        input.activityId && String(input.activityId).startsWith('custom_')
+          ? String(input.activityId)
+          : `custom_${crypto.randomBytes(3).toString('hex')}`;
+      const customCategories =
+        Array.isArray(input.customCategories) && input.customCategories.length > 0
+          ? input.customCategories.map((c) => String(c).trim()).filter(Boolean)
+          : ['عام', 'أصناف رئيسية', 'مستلزمات'];
+      const customUnits =
+        Array.isArray(input.customUnits) && input.customUnits.length > 0
+          ? input.customUnits.map((u) => String(u).trim()).filter(Boolean)
+          : ['قطعة', 'علبة', 'كرتونة'];
+      customActivities = [
+        {
+          id: customId,
+          nameAr: customActivityName,
+          subtitleAr:
+            String(input.customActivitySubtitle || '').trim() ||
+            'نشاط تجاري مخصص تم إنشاؤه عند تأسيس قاعدة البيانات',
+          defaultUnits: customUnits,
+          categories: customCategories,
+          supportsAttributes: true,
+          attributeLabelAr:
+            String(input.customAttributeLabel || '').trim() || 'المواصفة / النوع',
+        },
+      ];
+      activityId = customId;
+    } else if (input.activityId && validActivityIds.has(input.activityId)) {
+      activityId = input.activityId;
+    }
+
+    const storeName =
+      String(input.storeName || '').trim() ||
+      (mode === 'new_instance_setup' ? 'متجري الجديد' : 'متجر جديد (نسخة فارغة)');
+    const phone = String(input.phone ?? '').trim();
+    const address = String(input.address ?? '').trim();
+    const taxNumber = String(input.taxNumber ?? '').trim();
+    const receiptFooter =
+      String(input.receiptFooter ?? '').trim() || 'شكراً لتعاملكم معنا';
+    const ownerName =
+      String(input.ownerName || '').trim() || existingOwnerRow?.name || 'صاحب المحل (المالك)';
+    const ownerPinHash = cleanNewPin
+      ? hashPin(cleanNewPin)
+      : existingOwnerRow?.pin_hash || hashPin('1234');
+    const mainTreasuryName =
+      String(input.mainTreasuryName || '').trim() || 'خزينة الدرج النقدي الرئيسي';
+
+    let archiveFileName: string | null = null;
+    if (input.archiveBeforeReset !== false) {
+      try {
+        const snapshotJson = this.exportBackupJson();
+        const archivesDir = path.resolve(DATA_DIR, 'archives');
+        fs.mkdirSync(archivesDir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const candidateName = `tajirpro-archive-${stamp}.json`;
+        const resolved = path.resolve(archivesDir, candidateName);
+        if (resolved.startsWith(archivesDir + path.sep)) {
+          fs.writeFileSync(resolved, JSON.stringify(snapshotJson, null, 2), 'utf8');
+          archiveFileName = candidateName;
+        }
+      } catch {
+        archiveFileName = null;
+      }
+    }
+
+    const cleanPaymentConfig: PaymentGatewayConfig = {
+      instapayIpa: '',
+      instapayEnabled: false,
+      vodafoneCashNumber: '',
+      walletEnabled: false,
+      paymobConfigured: false,
+      paymobIntegrationId: '',
+      fawryMerchantCode: '',
+      fawryConfigured: false,
+      cardFeePercent: 0,
+    };
+
+    const cleanMysqlConfig = {
+      host: currentSettings.mysqlConfig?.host || '127.0.0.1',
+      port: Number(currentSettings.mysqlConfig?.port || 3306),
+      database: currentSettings.mysqlConfig?.database || 'tajirpro_pos',
+      user: currentSettings.mysqlConfig?.user || 'tajirpro_user',
+      connected: false,
+      ssl: Boolean(currentSettings.mysqlConfig?.ssl),
+      connectionLimit: Number(currentSettings.mysqlConfig?.connectionLimit || 10),
+      dbDriver: currentSettings.dbDriver || 'sqlite',
+    };
+
+    const freshLicense = issueSignedLicenseKey({
+      storeName,
+      tier: 'pro',
+      durationDays: 30,
+      maxTerminals: 5,
+    });
+    const newAuthSecret = crypto.randomBytes(32).toString('hex');
+    const nowIso = new Date().toISOString();
+
+    const nonOwnerRows =
+      input.cleanStaffOnly === false
+        ? (this.db
+            .prepare(`SELECT id, name, role, pin_hash, active FROM staff_users WHERE role != 'owner'`)
+            .all() as Array<{ id: string; name: string; role: UserRole; pin_hash: string; active: number }>)
+        : [];
+
+    const tx = this.db.transaction(() => {
+      this.deleteAllOperationalAndConfigTables();
+
+      this.db
+        .prepare(
+          `INSERT INTO store_settings (
+            id, store_name, activity_id, phone, address, tax_number, receipt_footer,
+            license_key, payment_config_json, mysql_config_json, role_permissions_json,
+            vat_percent, allow_negative_stock, auto_print_after_sale, require_login_on_start,
+            print_template_json, loyalty_config_json, auth_secret, skip_demo_seed, setup_completed,
+            custom_activities_json
+          ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        )
+        .run(
+          storeName,
+          activityId,
+          phone,
+          address,
+          taxNumber,
+          receiptFooter,
+          freshLicense,
+          JSON.stringify(cleanPaymentConfig),
+          JSON.stringify(cleanMysqlConfig),
+          JSON.stringify(DEFAULT_ROLE_PERMISSIONS),
+          vatPercent,
+          input.allowNegativeStock ? 1 : 0,
+          input.autoPrintAfterSale ? 1 : 0,
+          input.requireLoginOnStart !== undefined ? (input.requireLoginOnStart ? 1 : 0) : 1,
+          JSON.stringify(DEFAULT_PRINT_TEMPLATE),
+          JSON.stringify(DEFAULT_LOYALTY_CONFIG),
+          newAuthSecret,
+          mode === 'new_instance_setup' ? 1 : 0,
+          JSON.stringify(customActivities)
+        );
+
+      const insStaff = this.db.prepare(
+        `INSERT INTO staff_users (id, name, role, pin_hash, active, last_login_at, token_version, custom_permissions_json)
+         VALUES (?, ?, ?, ?, ?, ?, 1, '{}')`
+      );
+      insStaff.run('usr-owner', ownerName, 'owner', ownerPinHash, 1, nowIso);
+      for (const s of nonOwnerRows) {
+        insStaff.run(s.id, s.name, s.role, s.pin_hash, s.active, null);
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO treasuries (id, name, type, account_number, current_balance, active, is_default, notes, updated_at)
+           VALUES (?, ?, 'cash_drawer', 'DRAWER-01', ?, 1, 1, ?, ?)`
+        )
+        .run(
+          'trs-cash-main',
+          mainTreasuryName,
+          Number(openingCashBalance.toFixed(2)),
+          'خزينة البداية للنسخة الجديدة',
+          nowIso
+        );
+    });
+
+    tx();
+    this.failedPinAttempts.clear();
+    this.ensureDefaultTemplates();
+
+    const freshOwner = this.getStaffUsers().find((u) => u.id === 'usr-owner')!;
+    const token = this.issueTokenForUser(freshOwner);
+
+    this.logAudit({
+      actorUserId: freshOwner.id,
+      actorName: currentActor?.name || freshOwner.name,
+      action:
+        mode === 'new_instance_setup'
+          ? `إنشاء نسخة جديدة فارغة وإعداد منشأة "${storeName}"`
+          : 'مسح البيانات وإعادة قاعدة البيانات إلى نسخة فارغة',
+      category: 'data',
+      target: archiveFileName || 'database',
+      details: JSON.stringify({ mode, activityId, openingCashBalance }),
+    });
+
+    return {
+      mode,
+      archiveFileName,
+      user: freshOwner,
+      token,
+    };
+  }
+
   public resetDemoData(): void {
     const tx = this.db.transaction(() => {
-      this.db.exec(`
-        DELETE FROM invoice_return_items;
-        DELETE FROM invoice_returns;
-        DELETE FROM store_promotions;
-        DELETE FROM product_batches;
-        DELETE FROM custom_report_presets;
-        DELETE FROM equity_drawings;
-        DELETE FROM equity_partners;
-        DELETE FROM security_audit_logs;
-        DELETE FROM document_templates;
-        DELETE FROM invoice_payment_allocations;
-        DELETE FROM treasuries;
-        DELETE FROM store_expenses;
-        DELETE FROM purchase_items;
-        DELETE FROM purchase_orders;
-        DELETE FROM shift_closures;
-        DELETE FROM invoice_items;
-        DELETE FROM invoices;
-        DELETE FROM payment_transactions;
-        DELETE FROM stock_movements;
-        DELETE FROM product_price_history;
-        DELETE FROM products;
-        DELETE FROM customers;
-        DELETE FROM suppliers;
-        DELETE FROM staff_users;
-        DELETE FROM store_settings;
-      `);
+      this.deleteAllOperationalAndConfigTables();
     });
     tx();
+    this.failedPinAttempts.clear();
     this.seedIfEmpty();
     this.ensureDefaultTreasuries();
     this.ensureDefaultTemplates();
@@ -4803,6 +5910,7 @@ export class StoreDatabase {
     this.ensureDemoPurchasesAndExpenses();
     this.equityRepo.ensureDefaultPartners();
     this.batchRepo.ensureDefaultBatchesAndPromotions();
+    this.scheduledReportsRepo.ensureDefaultScheduleIfEmpty();
   }
 
   public close(): void {
