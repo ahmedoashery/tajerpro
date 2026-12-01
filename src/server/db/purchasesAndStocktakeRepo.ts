@@ -944,6 +944,17 @@ export class PurchasesAndStocktakeRepository {
           .prepare('UPDATE purchase_items SET returned_quantity = ? WHERE id = ?')
           .run(nextItemReturned, line.poItem.id);
 
+        this.costing.consumeForStockOut({
+          productId: line.product.id,
+          activityId: line.product.activityId,
+          quantity: line.qty,
+          sourceType: 'PURCHASE_RETURN',
+          sourceId: `${returnId}:${line.poItem.id}`,
+          actorName,
+          notes: `مرتجع مشتريات ${po.purchaseNumber} وفق طريقة تقييم المخزون`,
+          createdAt: now,
+        });
+
         const nextStock = Number((line.product.stockQty - line.qty).toFixed(3));
         this.db
           .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?')
