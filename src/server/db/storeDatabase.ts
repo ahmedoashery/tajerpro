@@ -1812,6 +1812,9 @@ export class StoreDatabase {
       input.wholesalePrice !== undefined && Number(input.wholesalePrice) > 0
         ? Number(Number(input.wholesalePrice).toFixed(2))
         : Number(Math.max(costPrice, salePrice * 0.88).toFixed(2));
+    if (Number(input.stockQty) > 0 && costPrice <= 0) {
+      throw new Error('يجب تحديد تكلفة افتتاحية موجبة قبل تسجيل رصيد افتتاحي للصنف.');
+    }
     const terminalName = (input.terminalName || 'إدارة المخزون').trim();
     const actorName = (input.actorName || 'صاحب المحل').trim();
 
@@ -1840,6 +1843,20 @@ export class StoreDatabase {
           input.supplierId || null,
           now
         );
+
+      if (Number(input.stockQty) > 0) {
+        this.inventoryCosting.receiveStock({
+          productId: id,
+          activityId: settings.activityId,
+          sourceType: 'product_opening',
+          sourceId: `product-opening-${id}`,
+          quantity: Number(input.stockQty),
+          unitCost: costPrice,
+          receivedAt: now,
+          actorName,
+          notes: 'رصيد افتتاحي عند إنشاء الصنف',
+        });
+      }
 
       const moveId = `mv-${crypto.randomBytes(4).toString('hex')}`;
       this.db
