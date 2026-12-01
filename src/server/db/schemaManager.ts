@@ -666,6 +666,9 @@ export class SchemaManager {
       FROM product_batches b
       JOIN products p ON p.id = b.product_id
       WHERE b.qty > 0 AND b.cost_price > 0
+        AND COALESCE((
+          SELECT SUM(b2.qty) FROM product_batches b2 WHERE b2.product_id = b.product_id
+        ), 0) <= p.stock_qty + 0.0001
     `).run(now);
 
     this.db.prepare(`
@@ -807,8 +810,9 @@ export class SchemaManager {
       CREATE INDEX IF NOT EXISTS idx_audit_logs_ts ON security_audit_logs(timestamp DESC);
       CREATE INDEX IF NOT EXISTS idx_equity_drawings_partner ON equity_drawings(partner_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_product_batches_product ON product_batches(product_id, expiry_date ASC);
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_inventory_cost_layers_source
-        ON inventory_cost_layers(source_type, source_id, product_id);
+      DROP INDEX IF EXISTS idx_inventory_cost_layers_source;
+      CREATE UNIQUE INDEX idx_inventory_cost_layers_source
+        ON inventory_cost_layers(source_type, source_id, source_line_id, product_id);
       CREATE INDEX IF NOT EXISTS idx_inventory_cost_layers_product_sequence
         ON inventory_cost_layers(product_id, received_at ASC, sequence_no ASC);
       CREATE INDEX IF NOT EXISTS idx_inventory_cost_allocations_invoice_item
