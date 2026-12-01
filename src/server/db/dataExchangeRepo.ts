@@ -320,6 +320,12 @@ export class DataExchangeRepository {
                   : Math.max(0, stockQty);
               const delta = Number((targetQty - matched.stockQty).toFixed(3));
               if (Math.abs(delta) >= 0.001) {
+                const trackedBatchQty = this.db.prepare(
+                  'SELECT COALESCE(SUM(qty), 0) AS qty FROM product_batches WHERE product_id = ? AND qty > 0'
+                ).get(matched.id) as { qty: number };
+                if (Number(trackedBatchQty.qty || 0) > 0) {
+                  throw new Error(`الصنف "${matched.name}" له تشغيلات مسجلة؛ لا يمكن تعديل رصيده من استيراد عام دون خريطة تشغيلات.`);
+                }
                 const stockNow = new Date().toISOString();
                 const applyImportedStock = this.db.transaction(() => {
                   if (delta > 0) {
