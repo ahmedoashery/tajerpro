@@ -180,7 +180,15 @@ export class BatchAndPromotionRepository {
 
     // Products without physical lot records remain unbatched; their accounting
     // valuation is still tracked independently by inventory cost layers.
-    if (batches.length === 0) return [];
+    if (batches.length === 0) {
+      const anyBatchQty = this.db.prepare(
+        'SELECT COALESCE(SUM(qty), 0) AS qty FROM product_batches WHERE product_id = ? AND qty > 0'
+      ).get(productId) as { qty: number };
+      if (Number(anyBatchQty.qty || 0) > 0) {
+        throw new Error('لا يمكن البيع: لا توجد تشغيلات صالحة للصرف؛ تحقق من تواريخ الصلاحية.');
+      }
+      return [];
+    }
 
     const available = batches.reduce((sum, batch) => sum + Number(batch.qty || 0), 0);
     if (available + 0.0001 < remaining) {
