@@ -126,7 +126,12 @@ export function executePartialReturnOrExchange(
     if (reqQty > 0) {
       const unitNetPrice = item.quantity > 0 ? (item.lineTotal / item.quantity) * netRatio : 0;
       const refundAmount = roundMoney(unitNetPrice * reqQty);
-      const costRecovered = roundMoney(item.unitCostAtSale * reqQty);
+      const originalLineCost = Number(
+        item.lineCostAtSale ?? (item.unitCostAtSale * item.quantity)
+      );
+      const costRecovered = item.quantity > 0
+        ? roundMoney(originalLineCost * (reqQty / item.quantity))
+        : 0;
       linePlans.push({ item, returnQty: reqQty, refundAmount, costRecovered });
     }
   }
