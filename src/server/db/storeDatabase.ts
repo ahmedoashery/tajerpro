@@ -2303,7 +2303,8 @@ export class StoreDatabase {
         }
 
         const itemId = `item-${crypto.randomBytes(4).toString('hex')}`;
-        const batchAllocations = this.batchRepo.consumeFefoBatches(prod.id, qty);
+        const issuePolicy = this.inventoryCosting.getActivityPolicy(prod.activityId).defaultIssuePolicy;
+        const batchAllocations = this.batchRepo.consumeFefoBatches(prod.id, qty, issuePolicy);
         const costConsumption = this.inventoryCosting.consumeForSale({
           productId: prod.id,
           activityId: prod.activityId,
@@ -3024,7 +3025,8 @@ export class StoreDatabase {
         }
 
         const itemId = `item-${crypto.randomBytes(4).toString('hex')}`;
-        const batchAllocations = this.batchRepo.consumeFefoBatches(prod.id, qty);
+        const issuePolicy = this.inventoryCosting.getActivityPolicy(prod.activityId).defaultIssuePolicy;
+        const batchAllocations = this.batchRepo.consumeFefoBatches(prod.id, qty, issuePolicy);
         const costConsumption = this.inventoryCosting.consumeForSale({
           productId: prod.id,
           activityId: prod.activityId,
