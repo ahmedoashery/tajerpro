@@ -1029,6 +1029,7 @@ function AppShell() {
                     {tab.viewId === 'reports' && (
                       <ReportsView
                         activities={snapshot.activities}
+                        products={snapshot.products}
                         currentActivityId={snapshot.settings.activityId}
                         settings={snapshot.settings}
                         currentUser={currentUser}
