@@ -31,15 +31,86 @@ export class BatchAndPromotionRepository {
         ['prd-cosmetics-1', 'غسول لاروش بوزيه للبشرة الدهنية', 'LOT-LR-501', isoDaysFromNow(240), 12, 440, 'sup-2'],
       ];
 
-      const checkProd = this.db.prepare('SELECT id FROM products WHERE id = ?');
+      const checkProd = this.db.prepare('SELECT id, activity_id, stock_qty FROM products WHERE id = ?');
       const ins = this.db.prepare(
         `INSERT OR IGNORE INTO product_batches (id, product_id, product_name, batch_code, expiry_date, qty, cost_price, supplier_id, purchase_id, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
       );
-      seedBatches.forEach(([pid, pname, code, exp, qty, cost, sup], idx) => {
-        if (checkProd.get(pid)) {
-          ins.run(`bat-seed-${idx + 1}`, pid, pname, code, exp, qty, cost, sup, created);
-        }
+      seedBatches.forEach(([pid, pname, code, exp, requestedQty, batchCost, sup], idx) => {
+        const product = checkProd.get(pid) as
+          | { id: string; activity_id: string; stock_qty: number }
+          | undefined;
+        if (!product) return;
+
+        const openingLayer = this.db.prepare(`
+          SELECT id, remaining_qty, unit_cost
+          FROM inventory_cost_layers
+          WHERE product_id = ? AND source_type = 'legacy_opening'
+            AND remaining_qty > 0
+          ORDER BY received_at ASC
+          LIMIT 1
+        `).get(pid) as { id: string; remaining_qty: number; unit_cost: number } | undefined;
+        if (!openingLayer) return;
+
+        const alreadyBatched = this.db.prepare(
+          'SELECT COALESCE(SUM(qty), 0) AS qty FROM product_batches WHERE product_id = ?'
+        ).get(pid) as { qty: number };
+        const unbatchedStock = Math.max(
+          0,
+          Number(product.stock_qty || 0) - Number(alreadyBatched.qty || 0)
+        );
+        const qty = Number(Math.min(requestedQty, unbatchedStock, openingLayer.remaining_qty).toFixed(3));
+        if (qty <= 0) return;
+
+        const batchId = `bat-seed-${idx + 1}`;
+        ins.run(batchId, pid, pname, code, exp, qty, batchCost, sup, created);
+
+        // Reclassify part of the legacy opening layer into a physical lot layer
+        // without changing the accounting carrying value.
+        const movedValue = Number((qty * Number(openingLayer.unit_cost)).toFixed(6));
+        this.db.prepare(`
+          UPDATE inventory_cost_layers
+          SET remaining_qty = ROUND(remaining_qty - ?, 6),
+              remaining_value = ROUND(MAX(0, remaining_value - ?), 6)
+          WHERE id = ?
+        `).run(qty, movedValue, openingLayer.id);
+
+        this.db.prepare(`
+          INSERT OR IGNORE INTO inventory_cost_layers (
+            id, product_id, activity_id, source_type, source_id, source_line_id, batch_id,
+            received_at, sequence_no, original_qty, remaining_qty, unit_cost,
+            original_value, remaining_value, created_at
+          ) VALUES (?, ?, ?, 'legacy_batch_seed', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          `legacy-batch-seed-${batchId}`,
+          pid,
+          product.activity_id,
+          batchId,
+          batchId,
+          created,
+          idx + 1,
+          qty,
+          qty,
+          Number(openingLayer.unit_cost),
+          movedValue,
+          movedValue,
+          created
+        );
+
+        this.db.prepare(`
+          INSERT INTO inventory_cost_transactions (
+            id, product_id, activity_id, movement_type, source_type, source_id,
+            quantity_delta, value_delta, unit_cost, actor_name, notes, created_at
+          ) VALUES (?, ?, ?, 'LEGACY_BATCH_CLASSIFICATION', 'legacy_batch_seed', ?, 0, 0, ?, 'system', ?, ?)
+        `).run(
+          `ict-seed-${batchId}`,
+          pid,
+          product.activity_id,
+          batchId,
+          Number(openingLayer.unit_cost),
+          'تصنيف جزء من الرصيد الافتتاحي كتشكيلة فعلية دون تغيير قيمة المخزون',
+          created
+        );
       });
     }
 
