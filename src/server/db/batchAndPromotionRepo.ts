@@ -155,9 +155,12 @@ export class BatchAndPromotionRepository {
   /**
    * FEFO consumption: deducts sold qty starting from earliest non-null expiry date.
    */
-  public consumeFefoBatches(productId: string, qtyToConsume: number): void {
+  public consumeFefoBatches(
+    productId: string,
+    qtyToConsume: number
+  ): Array<{ batchId: string; quantity: number }> {
     let remaining = Number(qtyToConsume);
-    if (!Number.isFinite(remaining) || remaining <= 0) return;
+    if (!Number.isFinite(remaining) || remaining <= 0) return [];
 
     const batches = this.db
       .prepare(
@@ -167,14 +170,32 @@ export class BatchAndPromotionRepository {
       )
       .all(productId) as Array<{ id: string; qty: number }>;
 
+    // Products without physical lot records remain unbatched; their accounting
+    // valuation is still tracked independently by inventory cost layers.
+    if (batches.length === 0) return [];
+
+    const available = batches.reduce((sum, batch) => sum + Number(batch.qty || 0), 0);
+    if (available + 0.0001 < remaining) {
+      throw new Error(
+        `لا يمكن صرف الصنف: كمية التشغيلات المتاحة (${available}) أقل من الكمية المطلوبة (${remaining}). راجع بيانات التشغيلات قبل إتمام البيع.`
+      );
+    }
+
+    const allocations: Array<{ batchId: string; quantity: number }> = [];
     const upd = this.db.prepare('UPDATE product_batches SET qty = ? WHERE id = ?');
     for (const batch of batches) {
       if (remaining <= 0.0001) break;
       const take = Math.min(remaining, Number(batch.qty));
       const next = Number(Math.max(0, Number(batch.qty) - take).toFixed(3));
       upd.run(next, batch.id);
+      allocations.push({ batchId: batch.id, quantity: take });
       remaining = Number((remaining - take).toFixed(3));
     }
+
+    if (remaining > 0.0001) {
+      throw new Error('تعذر استكمال صرف التشغيلات؛ تم إلغاء العملية.');
+    }
+    return allocations;
   }
 
   /**
