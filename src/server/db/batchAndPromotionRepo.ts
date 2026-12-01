@@ -163,9 +163,6 @@ export class BatchAndPromotionRepository {
     let remaining = Number(qtyToConsume);
     if (!Number.isFinite(remaining) || remaining <= 0) return [];
 
-    if (issuePolicy === 'MANUAL') {
-      throw new Error('سياسة الصرف اليدوي تتطلب اختيار التشغيلات صراحةً من شاشة البيع؛ هذه الواجهة غير مفعلة بعد.');
-    }
     const orderBy = issuePolicy === 'FIFO'
       ? 'created_at ASC, rowid ASC'
       : `CASE WHEN expiry_date IS NULL OR expiry_date = '' THEN 1 ELSE 0 END ASC, expiry_date ASC, created_at ASC`;
@@ -188,6 +185,9 @@ export class BatchAndPromotionRepository {
         throw new Error('لا يمكن البيع: لا توجد تشغيلات صالحة للصرف؛ تحقق من تواريخ الصلاحية.');
       }
       return [];
+    }
+    if (issuePolicy === 'MANUAL') {
+      throw new Error('سياسة الصرف اليدوي تتطلب اختيار التشغيلات صراحةً من شاشة البيع؛ هذه الواجهة غير مفعلة بعد.');
     }
 
     const available = batches.reduce((sum, batch) => sum + Number(batch.qty || 0), 0);
