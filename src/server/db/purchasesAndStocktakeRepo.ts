@@ -1019,11 +1019,14 @@ export class PurchasesAndStocktakeRepository {
 
         // Deduct from PO-linked batches first if present
         let batchRem = line.qty;
-        const linkedBatches = this.db
-          .prepare(
-            'SELECT id, qty FROM product_batches WHERE product_id = ? AND purchase_id = ? AND qty > 0 ORDER BY created_at DESC'
-          )
-          .all(line.product.id, po.id) as Array<{ id: string; qty: number }>;
+        const sourceBatchRow = this.db
+          .prepare('SELECT batch_id FROM purchase_items WHERE id = ?')
+          .get(line.poItem.id) as { batch_id: string | null } | undefined;
+        const linkedBatches = (sourceBatchRow?.batch_id
+          ? this.db.prepare('SELECT id, qty FROM product_batches WHERE id = ? AND qty > 0').all(sourceBatchRow.batch_id)
+          : this.db.prepare(
+              'SELECT id, qty FROM product_batches WHERE product_id = ? AND purchase_id = ? AND qty > 0 ORDER BY created_at DESC'
+            ).all(line.product.id, po.id)) as Array<{ id: string; qty: number }>;
         for (const b of linkedBatches) {
           if (batchRem <= 0.0001) break;
           const take = Math.min(b.qty, batchRem);
