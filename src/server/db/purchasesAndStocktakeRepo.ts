@@ -1088,6 +1088,34 @@ export class PurchasesAndStocktakeRepository {
         const delta = Number((actual - prod.stockQty).toFixed(3));
         if (Math.abs(delta) < 0.0001) continue;
 
+        if (delta > 0) {
+          if (prod.currentCostPrice <= 0) {
+            throw new Error(`لا يمكن إثبات فائض الجرد للصنف "${prod.name}" دون تكلفة افتتاحية موجبة.`);
+          }
+          this.costing.receiveStock({
+            productId: prod.id,
+            activityId: prod.activityId,
+            sourceType: 'stocktake_surplus',
+            sourceId: `stocktake:${now}:${prod.id}`,
+            quantity: delta,
+            unitCost: prod.currentCostPrice,
+            receivedAt: now,
+            actorName,
+            notes: input.reason || 'تسوية فائض جرد',
+          });
+        } else {
+          this.costing.consumeForStockOut({
+            productId: prod.id,
+            activityId: prod.activityId,
+            quantity: Math.abs(delta),
+            sourceType: 'STOCKTAKE_SHORTAGE',
+            sourceId: `stocktake:${now}:${prod.id}`,
+            actorName,
+            notes: input.reason || 'تسوية عجز جرد',
+            createdAt: now,
+          });
+        }
+
         this.db
           .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?')
           .run(actual, now, prod.id);
