@@ -157,16 +157,23 @@ export class BatchAndPromotionRepository {
    */
   public consumeFefoBatches(
     productId: string,
-    qtyToConsume: number
+    qtyToConsume: number,
+    issuePolicy: 'FEFO' | 'FIFO' | 'MANUAL' = 'FEFO'
   ): Array<{ batchId: string; quantity: number }> {
     let remaining = Number(qtyToConsume);
     if (!Number.isFinite(remaining) || remaining <= 0) return [];
 
+    if (issuePolicy === 'MANUAL') {
+      throw new Error('سياسة الصرف اليدوي تتطلب اختيار التشغيلات صراحةً من شاشة البيع؛ هذه الواجهة غير مفعلة بعد.');
+    }
+    const orderBy = issuePolicy === 'FIFO'
+      ? 'created_at ASC, rowid ASC'
+      : `CASE WHEN expiry_date IS NULL OR expiry_date = '' THEN 1 ELSE 0 END ASC, expiry_date ASC, created_at ASC`;
     const batches = this.db
       .prepare(
         `SELECT id, qty FROM product_batches
          WHERE product_id = ? AND qty > 0
-         ORDER BY CASE WHEN expiry_date IS NULL OR expiry_date = '' THEN 1 ELSE 0 END ASC, expiry_date ASC, created_at ASC`
+         ORDER BY ${orderBy}`
       )
       .all(productId) as Array<{ id: string; qty: number }>;
 
