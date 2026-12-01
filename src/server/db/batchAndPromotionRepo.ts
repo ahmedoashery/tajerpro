@@ -198,6 +198,37 @@ export class BatchAndPromotionRepository {
     return allocations;
   }
 
+  public restoreBatchIssueAllocations(
+    invoiceItemId: string,
+    quantityToRestore: number,
+    originalQuantity: number
+  ): boolean {
+    const restoreQty = Number(quantityToRestore);
+    const originalQty = Number(originalQuantity);
+    if (!Number.isFinite(restoreQty) || restoreQty <= 0 || originalQty <= 0) return false;
+
+    const rows = this.db.prepare(`
+      SELECT batch_id, quantity
+      FROM inventory_batch_issue_allocations
+      WHERE invoice_item_id = ?
+      ORDER BY rowid ASC
+    `).all(invoiceItemId) as Array<{ batch_id: string; quantity: number }>;
+    if (rows.length === 0) return false;
+
+    const ratio = Math.min(1, restoreQty / originalQty);
+    for (const row of rows) {
+      const qty = Number((Number(row.quantity) * ratio).toFixed(3));
+      if (qty <= 0) continue;
+      const batch = this.db.prepare(
+        'SELECT qty FROM product_batches WHERE id = ?'
+      ).get(row.batch_id) as { qty: number } | undefined;
+      if (!batch) throw new Error('التشغيلة الأصلية للفاتورة غير موجودة؛ تعذر إرجاعها للمخزون.');
+      this.db.prepare('UPDATE product_batches SET qty = ? WHERE id = ?')
+        .run(Number((Number(batch.qty) + qty).toFixed(3)), row.batch_id);
+    }
+    return true;
+  }
+
   /**
    * Restores returned quantity onto the most recent active or historical batch for that product.
    */
