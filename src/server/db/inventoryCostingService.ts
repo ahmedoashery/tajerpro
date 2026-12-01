@@ -317,7 +317,7 @@ export class InventoryCostingService {
         const boundedTake = Math.min(Number(layer.remaining_qty), Math.max(0, take));
         const valueTake = isLast
           ? valueLeft
-          : roundCost(totalCost * (boundedTake / quantity));
+          : roundCost(Number(layer.remaining_value) * (boundedTake / Number(layer.remaining_qty)));
         updateLayer.run(
           roundCost(Number(layer.remaining_qty) - boundedTake),
           roundCost(Math.max(0, Number(layer.remaining_value) - valueTake)),
