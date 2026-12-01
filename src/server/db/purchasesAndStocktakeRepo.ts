@@ -1160,6 +1160,12 @@ export class PurchasesAndStocktakeRepository {
         if (!Number.isFinite(actual)) continue;
         const delta = Number((actual - prod.stockQty).toFixed(3));
         if (Math.abs(delta) < 0.0001) continue;
+        const trackedBatchQty = this.db.prepare(
+          'SELECT COALESCE(SUM(qty), 0) AS qty FROM product_batches WHERE product_id = ? AND qty > 0'
+        ).get(prod.id) as { qty: number };
+        if (Number(trackedBatchQty.qty || 0) > 0) {
+          throw new Error(`الصنف "${prod.name}" له تشغيلات مسجلة؛ يلزم جرد كل تشغيلة على حدة قبل اعتماد فرق الجرد.`);
+        }
 
         if (delta > 0) {
           if (prod.currentCostPrice <= 0) {
