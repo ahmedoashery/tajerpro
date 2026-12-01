@@ -21,6 +21,7 @@ import { useSectionPrefs } from '../hooks/useSectionPrefs';
 import type {
   Customer,
   CustomReportTabularResult,
+  Product,
   EquityDrawing,
   EquityPartner,
   ReportsPayload,
@@ -53,6 +54,7 @@ import { ProfitLossTab } from './reports/ProfitLossTab';
 import { ScheduledReportsTab } from './reports/ScheduledReportsTab';
 import { SlowMovingTurnoverTab } from './reports/SlowMovingTurnoverTab';
 import { WhatIfAnalysisTab } from './reports/WhatIfAnalysisTab';
+import { ItemInquiryTab } from './reports/ItemInquiryTab';
 import {
   ActiveExcelFiltersBar,
   type ExcelColumnDef,
@@ -66,6 +68,7 @@ import { ViewCustomizerBar } from './ui/ViewCustomizerBar';
 
 interface ReportsViewProps {
   activities: StoreActivityProfile[];
+  products: Product[];
   currentActivityId: StoreActivityId;
   settings: StoreSettings;
   currentUser: StaffUser;
@@ -93,6 +96,7 @@ const SUB_TABS: Array<{ id: ReportSubTab; label: string }> = [
   { id: 'product_profit', label: 'أرباح الأصناف (بتاريخ الفاتورة)' },
   { id: 'slow_moving', label: 'الأصناف الراكدة ودوران المخزون' },
   { id: 'inventory_health', label: 'جرد وحالة المخزون' },
+  { id: 'item_inquiry', label: 'استعلام الأصناف' },
   { id: 'custom_report', label: 'منشئ التقارير المخصصة' },
   { id: 'financial_summary', label: 'المركز المالي والخزائن' },
   { id: 'scheduled_reports', label: 'جدولة التقارير التلقائية' },
@@ -100,6 +104,7 @@ const SUB_TABS: Array<{ id: ReportSubTab; label: string }> = [
 
 export function ReportsView({
   activities,
+  products,
   currentActivityId,
   settings,
   currentUser,
@@ -1028,10 +1033,14 @@ export function ReportsView({
         </div>
       )}
 
+      {subTab === 'item_inquiry' && (
+        <ItemInquiryTab products={products} canViewProfits={canViewProfits} />
+      )}
+
       {report && (
         <>
           {/* Shared Period Summary KPI Strip */}
-          {sectionPrefs.isVisible('summary_kpis') && (
+          {subTab !== 'item_inquiry' && sectionPrefs.isVisible('summary_kpis') && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between gap-2">
