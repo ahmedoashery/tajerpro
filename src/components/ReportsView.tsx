@@ -1027,7 +1027,7 @@ export function ReportsView({
         </div>
       )}
 
-      {loading && !report && (
+      {loading && !report && subTab !== 'item_inquiry' && (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
           جاري إعداد التقارير وتحليل البيانات المالية...
         </div>
