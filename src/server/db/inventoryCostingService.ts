@@ -355,6 +355,119 @@ export class InventoryCostingService {
     };
   }
 
+  public restoreSaleCost(
+    invoiceId: string,
+    quantitiesByItem: Map<string, number>,
+    actorName: string,
+    sourceTag: 'edit_reversal' | 'customer_return'
+  ): void {
+    const items = this.db.prepare(`
+      SELECT id, product_id, activity_id, quantity, unit_cost_at_sale
+      FROM invoice_items WHERE invoice_id = ?
+    `).all(invoiceId) as Array<{
+      id: string;
+      product_id: string;
+      activity_id: string;
+      quantity: number;
+      unit_cost_at_sale: number;
+    }>;
+
+    for (const item of items) {
+      const restoreQty = Number(quantitiesByItem.get(item.id) || 0);
+      if (restoreQty <= 0.0000001) continue;
+      const originalQty = Number(item.quantity);
+      if (restoreQty > originalQty + 0.0001) {
+        throw new Error('كمية عكس تكلفة البيع تتجاوز كمية بند الفاتورة.');
+      }
+
+      const allocations = this.db.prepare(`
+        SELECT layer_id, quantity, unit_cost, total_cost, valuation_method
+        FROM inventory_cost_allocations
+        WHERE invoice_item_id = ?
+        ORDER BY rowid ASC
+      `).all(item.id) as Array<{
+        layer_id: string | null;
+        quantity: number;
+        unit_cost: number;
+        total_cost: number;
+        valuation_method: InventoryValuationMethod;
+      }>;
+
+      const ratio = restoreQty / originalQty;
+      let restoredValue = 0;
+      if (allocations.length > 0 && allocations[0].valuation_method === 'FIFO') {
+        for (const allocation of allocations) {
+          const qty = roundCost(Number(allocation.quantity) * ratio);
+          const value = roundCost(Number(allocation.total_cost) * ratio);
+          if (qty <= 0) continue;
+          if (!allocation.layer_id) throw new Error('طبقة تكلفة FIFO الأصلية غير محددة؛ تعذر عكس التكلفة بأمان.');
+          const layer = this.db.prepare(
+            'SELECT remaining_qty, remaining_value FROM inventory_cost_layers WHERE id = ?'
+          ).get(allocation.layer_id) as { remaining_qty: number; remaining_value: number } | undefined;
+          if (!layer) throw new Error('طبقة التكلفة الأصلية غير موجودة؛ تم إلغاء عكس الفاتورة.');
+          this.db.prepare(`
+            UPDATE inventory_cost_layers
+            SET remaining_qty = ?, remaining_value = ?
+            WHERE id = ?
+          `).run(
+            roundCost(Number(layer.remaining_qty) + qty),
+            roundCost(Number(layer.remaining_value) + value),
+            allocation.layer_id
+          );
+          restoredValue = roundCost(restoredValue + value);
+        }
+      } else {
+        const unitCost = allocations.length > 0
+          ? Number(allocations[0].unit_cost)
+          : Number(item.unit_cost_at_sale || 0);
+        restoredValue = roundCost(restoreQty * unitCost);
+        const now = new Date().toISOString();
+        this.db.prepare(`
+          INSERT INTO inventory_cost_layers (
+            id, product_id, activity_id, source_type, source_id, source_line_id, batch_id,
+            received_at, sequence_no, original_qty, remaining_qty, unit_cost,
+            original_value, remaining_value, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 0, ?, ?, ?, ?, ?, ?)
+        `).run(
+          makeId('icl'),
+          item.product_id,
+          item.activity_id,
+          allocations.length > 0 ? 'sale_return_average' : 'legacy_sale_reversal',
+          `${invoiceId}:${item.id}:${sourceTag}:${makeId('src')}`,
+          item.id,
+          now,
+          restoreQty,
+          restoreQty,
+          unitCost,
+          restoredValue,
+          restoredValue,
+          now
+        );
+      }
+
+      const now = new Date().toISOString();
+      this.db.prepare(`
+        INSERT INTO inventory_cost_transactions (
+          id, product_id, activity_id, movement_type, source_type, source_id,
+          quantity_delta, value_delta, unit_cost, actor_name, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        makeId('ict'),
+        item.product_id,
+        item.activity_id,
+        sourceTag === 'customer_return' ? 'SALE_RETURN' : 'SALE_EDIT_REVERSAL',
+        'invoice',
+        invoiceId,
+        restoreQty,
+        restoredValue,
+        restoreQty > 0 ? roundCost(restoredValue / restoreQty) : 0,
+        actorName,
+        sourceTag === 'customer_return' ? 'إعادة تكلفة بضاعة مرتجعة بالتكلفة الأصلية' : 'عكس تخصيص تكلفة فاتورة معدلة',
+        now
+      );
+    }
+  }
+
   public persistSaleAllocations(allocations: InventoryCostAllocation[]): void {
     const insert = this.db.prepare(`
       INSERT INTO inventory_cost_allocations
