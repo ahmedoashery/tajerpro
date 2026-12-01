@@ -1,5 +1,5 @@
+import { Fragment, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Columns3, Package, Search, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
 import type { Product } from '../../shared/types';
 import { formatEGP, formatNum } from '../../utils/formatters';
 
@@ -183,7 +183,7 @@ export function ItemInquiryTab({ products, canViewProfits }: ItemInquiryTabProps
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredProducts.map((product) => (
-                <>
+                <Fragment key={product.id}>
                   <tr key={product.id} className="cursor-pointer hover:bg-emerald-50/60 dark:hover:bg-emerald-500/5"
                     onClick={() => setSelectedProductId((current) => current === product.id ? null : product.id)}>
                     <td className="sticky right-0 bg-white px-3 py-3 font-semibold text-slate-900 dark:bg-slate-900 dark:text-white">
@@ -218,7 +218,7 @@ export function ItemInquiryTab({ products, canViewProfits }: ItemInquiryTabProps
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               ))}
               {filteredProducts.length === 0 && (
                 <tr><td colSpan={visibleDefs.length + 2} className="px-4 py-12 text-center text-sm text-slate-500">لا توجد أصناف مطابقة لبحثك.</td></tr>
