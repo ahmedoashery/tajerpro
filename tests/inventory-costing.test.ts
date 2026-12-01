@@ -265,6 +265,76 @@ describe('InventoryCostingService', () => {
     }
   });
 
+  it('ties supplier returns to the original purchase receipt layer', () => {
+    const db = createCostingDb();
+    try {
+      const costing = new InventoryCostingService(db);
+      costing.receiveStock({
+        productId: 'p-1',
+        activityId: 'grocery',
+        sourceType: 'purchase_line',
+        sourceId: 'purchase-1',
+        sourceLineId: 'line-1',
+        quantity: 5,
+        unitCost: 10,
+      });
+      const returned = costing.consumePurchaseReceiptForReturn({
+        productId: 'p-1',
+        activityId: 'grocery',
+        purchaseId: 'purchase-1',
+        purchaseItemId: 'line-1',
+        quantity: 2,
+        returnId: 'return-1',
+      });
+      assert.equal(returned?.totalCost, 20);
+      assert.deepEqual(costing.getProductCostBalance('p-1'), {
+        quantity: 3,
+        value: 30,
+        averageUnitCost: 10,
+      });
+      assert.throws(
+        () => costing.reverseUnconsumedPurchaseReceipt({
+          productId: 'p-1',
+          activityId: 'grocery',
+          purchaseId: 'purchase-1',
+          purchaseItemId: 'line-1',
+        }),
+        /تم استهلاك جزء/
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('reverses an unconsumed purchase receipt before editing the purchase', () => {
+    const db = createCostingDb();
+    try {
+      const costing = new InventoryCostingService(db);
+      costing.receiveStock({
+        productId: 'p-1',
+        activityId: 'grocery',
+        sourceType: 'purchase_line',
+        sourceId: 'purchase-1',
+        sourceLineId: 'line-1',
+        quantity: 5,
+        unitCost: 10,
+      });
+      assert.equal(costing.reverseUnconsumedPurchaseReceipt({
+        productId: 'p-1',
+        activityId: 'grocery',
+        purchaseId: 'purchase-1',
+        purchaseItemId: 'line-1',
+      }), true);
+      assert.deepEqual(costing.getProductCostBalance('p-1'), {
+        quantity: 0,
+        value: 0,
+        averageUnitCost: 0,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it('blocks a sale when documented cost-layer quantity is insufficient', () => {
     const db = createCostingDb();
     try {
