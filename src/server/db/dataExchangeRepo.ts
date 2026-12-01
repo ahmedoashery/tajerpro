@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import type { InventoryCostingService } from './inventoryCostingService.ts';
 import type {
   Customer,
   DataImportSummary,
@@ -30,6 +31,7 @@ import {
 } from './backupService.ts';
 
 export interface DataExchangeDeps {
+  inventoryCosting: InventoryCostingService;
   getSettings: () => StoreSettings;
   getAllProducts: () => Product[];
   createProduct: (input: Record<string, unknown>) => { product: Product; movement: StockMovement };
@@ -318,9 +320,41 @@ export class DataExchangeRepository {
                   : Math.max(0, stockQty);
               const delta = Number((targetQty - matched.stockQty).toFixed(3));
               if (Math.abs(delta) >= 0.001) {
-                this.db
-                  .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?')
-                  .run(targetQty, new Date().toISOString(), matched.id);
+                const stockNow = new Date().toISOString();
+                const applyImportedStock = this.db.transaction(() => {
+                  if (delta > 0) {
+                    const importedCost = Number(costParsed !== undefined ? costPrice : matched.currentCostPrice);
+                    if (!Number.isFinite(importedCost) || importedCost <= 0) {
+                      throw new Error(`لا يمكن زيادة رصيد "${matched.name}" من ملف الاستيراد دون تكلفة موثقة موجبة.`);
+                    }
+                    this.deps.inventoryCosting.receiveStock({
+                      productId: matched.id,
+                      activityId: matched.activityId,
+                      sourceType: 'excel_stock_increase',
+                      sourceId: `excel:${stockNow}:${matched.id}`,
+                      quantity: delta,
+                      unitCost: importedCost,
+                      receivedAt: stockNow,
+                      actorName,
+                      notes: 'زيادة مخزون عبر استيراد Excel / CSV',
+                    });
+                  } else {
+                    this.deps.inventoryCosting.consumeForStockOut({
+                      productId: matched.id,
+                      activityId: matched.activityId,
+                      quantity: Math.abs(delta),
+                      sourceType: 'EXCEL_STOCK_DECREASE',
+                      sourceId: `excel:${stockNow}:${matched.id}`,
+                      actorName,
+                      notes: 'خفض مخزون عبر استيراد Excel / CSV',
+                      createdAt: stockNow,
+                    });
+                  }
+                  this.db
+                    .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?')
+                    .run(targetQty, stockNow, matched.id);
+                });
+                applyImportedStock();
               }
             }
             summary.updated += 1;
