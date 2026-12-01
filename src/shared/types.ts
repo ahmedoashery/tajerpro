@@ -170,6 +170,70 @@ export interface DocumentTemplateArtifact {
   updatedAt: string;
 }
 
+export type InventoryValuationMethod = 'FIFO' | 'MOVING_AVERAGE';
+export type InventoryIssuePolicy = 'FEFO' | 'FIFO' | 'MANUAL';
+export type InventoryTrackingMode = 'STANDARD' | 'BATCH_EXPIRY';
+
+export interface ActivityInventoryPolicy {
+  activityId: StoreActivityId;
+  valuationMethod: InventoryValuationMethod;
+  defaultIssuePolicy: InventoryIssuePolicy;
+  lockedAt: string | null;
+  policyVersion: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InventoryCostLayer {
+  id: string;
+  productId: string;
+  activityId: StoreActivityId;
+  sourceType: string;
+  sourceId: string;
+  sourceLineId: string | null;
+  batchId: string | null;
+  receivedAt: string;
+  sequenceNo: number;
+  originalQty: number;
+  remainingQty: number;
+  unitCost: number;
+  originalValue: number;
+  remainingValue: number;
+}
+
+export interface InventoryCostMigrationIssue {
+  id: string;
+  productId: string;
+  issueCode: string;
+  expectedQty: number;
+  observedQty: number;
+  details: string;
+  status: 'open' | 'resolved';
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface InventoryCostAllocation {
+  id: string;
+  invoiceId: string;
+  invoiceItemId: string;
+  layerId: string | null;
+  quantity: number;
+  unitCost: number;
+  totalCost: number;
+  valuationMethod: InventoryValuationMethod;
+  createdAt: string;
+}
+
+export interface InventoryBatchIssueAllocation {
+  id: string;
+  invoiceId: string;
+  invoiceItemId: string;
+  batchId: string;
+  quantity: number;
+  createdAt: string;
+}
+
 export interface StoreSettings {
   storeName: string;
   activityId: StoreActivityId;
