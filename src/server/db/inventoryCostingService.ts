@@ -211,6 +211,11 @@ export class InventoryCostingService {
       input.notes || '',
       now
     );
+    this.db.prepare(`
+      UPDATE activity_inventory_policies
+      SET locked_at = COALESCE(locked_at, ?), updated_at = ?
+      WHERE activity_id = ?
+    `).run(now, now, input.activityId);
 
     return id;
   }
@@ -365,6 +370,11 @@ export class InventoryCostingService {
       input.actorName || '',
       now
     );
+    this.db.prepare(`
+      UPDATE activity_inventory_policies
+      SET locked_at = COALESCE(locked_at, ?), updated_at = ?
+      WHERE activity_id = ?
+    `).run(now, now, input.activityId);
 
     return {
       valuationMethod: policy.valuationMethod,
