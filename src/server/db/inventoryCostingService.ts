@@ -355,6 +355,72 @@ export class InventoryCostingService {
     };
   }
 
+  public consumePurchaseReceiptForReturn(input: {
+    productId: string;
+    activityId: StoreActivityId;
+    purchaseId: string;
+    purchaseItemId: string;
+    quantity: number;
+    returnId: string;
+    actorName?: string;
+    createdAt?: string;
+  }): { totalCost: number; unitCost: number } | null {
+    const quantity = Number(input.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error('كمية مرتجع المورد غير صالحة.');
+    }
+    const layer = this.db.prepare(`
+      SELECT id, remaining_qty, remaining_value, unit_cost
+      FROM inventory_cost_layers
+      WHERE product_id = ? AND source_type = 'purchase_line'
+        AND source_id = ? AND source_line_id = ?
+      LIMIT 1
+    `).get(input.productId, input.purchaseId, input.purchaseItemId) as {
+      id: string;
+      remaining_qty: number;
+      remaining_value: number;
+      unit_cost: number;
+    } | undefined;
+    if (!layer) return null;
+    if (Number(layer.remaining_qty) + 0.0001 < quantity) {
+      throw new Error('لا يمكن إرجاع الكمية للمورد من هذه الفاتورة: جزء من توريدها تم صرفه أو بيعه بالفعل.');
+    }
+
+    const policy = this.getActivityPolicy(input.activityId);
+    const carryingUnitCost = policy.valuationMethod === 'FIFO'
+      ? Number(layer.unit_cost)
+      : Number(layer.remaining_qty) > 0
+        ? Number(layer.remaining_value) / Number(layer.remaining_qty)
+        : Number(layer.unit_cost);
+    const totalCost = roundCost(quantity * carryingUnitCost);
+    const nextQty = roundCost(Number(layer.remaining_qty) - quantity);
+    const nextValue = roundCost(Math.max(0, Number(layer.remaining_value) - totalCost));
+    const now = input.createdAt || new Date().toISOString();
+    this.db.prepare(`
+      UPDATE inventory_cost_layers
+      SET remaining_qty = ?, remaining_value = ?
+      WHERE id = ?
+    `).run(nextQty, nextValue, layer.id);
+    this.db.prepare(`
+      INSERT INTO inventory_cost_transactions (
+        id, product_id, activity_id, movement_type, source_type, source_id,
+        quantity_delta, value_delta, unit_cost, actor_name, notes, created_at
+      ) VALUES (?, ?, ?, 'PURCHASE_RETURN', 'purchase_return', ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      makeId('ict'),
+      input.productId,
+      input.activityId,
+      `${input.returnId}:${input.purchaseItemId}`,
+      -quantity,
+      -totalCost,
+      carryingUnitCost,
+      input.actorName || '',
+      'مرتجع مرتبط بطبقة التوريد الأصلية',
+      now
+    );
+    return { totalCost, unitCost: carryingUnitCost };
+  }
+
   public reverseUnconsumedPurchaseReceipt(input: {
     productId: string;
     activityId: StoreActivityId;
