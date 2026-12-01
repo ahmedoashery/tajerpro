@@ -2063,6 +2063,13 @@ export class StoreDatabase {
     const existing = this.getProductById(input.productId);
     if (!existing) throw new Error('الصنف غير موجود');
 
+    const trackedBatchQty = this.db.prepare(
+      'SELECT COALESCE(SUM(qty), 0) AS qty FROM product_batches WHERE product_id = ? AND qty > 0'
+    ).get(existing.id) as { qty: number };
+    if (Number(trackedBatchQty.qty || 0) > 0) {
+      throw new Error('هذا الصنف مرتبط بتشغيلات فعلية. استخدم تسوية على مستوى التشغيلة حتى لا يختلف رصيد التشغيلات عن رصيد الصنف.');
+    }
+
     const nextQty = Number((existing.stockQty + Number(input.deltaQty)).toFixed(3));
     if (nextQty < 0) {
       throw new Error(`الكمية المتاحة (${existing.stockQty}) لا تكفي للخصم المطلوب.`);
