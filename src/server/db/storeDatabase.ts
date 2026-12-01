@@ -289,6 +289,7 @@ export class StoreDatabase {
       batchRepo: this.batchRepo,
     });
     this.dataExchangeRepo = new DataExchangeRepository(this.db, {
+      inventoryCosting: this.inventoryCosting,
       getSettings: () => this.getSettings(),
       getAllProducts: () => this.getAllProducts(),
       createProduct: (input) =>
