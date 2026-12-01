@@ -1988,8 +1988,11 @@ export class StoreDatabase {
     const usedInInv = this.db
       .prepare('SELECT COUNT(*) as c FROM invoice_items WHERE product_id = ?')
       .get(productId) as { c: number };
-    if (usedInInv.c > 0) {
-      throw new Error('لا يمكن حذف صنف مرتبط بفواتير مبيعات سابقة حفاظاً على دقة حساب الأرباح التاريخية. يمكنك تصفير كميته بدلاً من ذلك.');
+    const hasCostHistory = this.db
+      .prepare('SELECT COUNT(*) as c FROM inventory_cost_layers WHERE product_id = ?')
+      .get(productId) as { c: number };
+    if (usedInInv.c > 0 || hasCostHistory.c > 0 || existing.stockQty > 0) {
+      throw new Error('لا يمكن حذف صنف له فواتير أو سجل تقييم تكلفة أو رصيد مخزني. يمكنك تعطيله أو تصفير كميته بعد تسوية المخزون.');
     }
     this.db.prepare('DELETE FROM products WHERE id = ?').run(productId);
   }
