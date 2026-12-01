@@ -173,9 +173,10 @@ export class BatchAndPromotionRepository {
       .prepare(
         `SELECT id, qty FROM product_batches
          WHERE product_id = ? AND qty > 0
+           AND (expiry_date IS NULL OR expiry_date = '' OR expiry_date >= ?)
          ORDER BY ${orderBy}`
       )
-      .all(productId) as Array<{ id: string; qty: number }>;
+      .all(productId, new Date().toISOString().slice(0, 10)) as Array<{ id: string; qty: number }>;
 
     // Products without physical lot records remain unbatched; their accounting
     // valuation is still tracked independently by inventory cost layers.
