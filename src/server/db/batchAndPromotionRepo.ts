@@ -2,15 +2,18 @@ import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ProductBatch, PromotionRuleType, StorePromotion } from '../../shared/types.ts';
 import { roundMoney, sanitizeText } from '../security/requestValidation.ts';
+import { InventoryCostingService } from './inventoryCostingService.ts';
 
 /**
  * Repository owning FEFO Product Batches (expiry tracking) and Store Promotions.
  */
 export class BatchAndPromotionRepository {
   private readonly db: Database.Database;
+  private readonly costing: InventoryCostingService;
 
   constructor(db: Database.Database) {
     this.db = db;
+    this.costing = new InventoryCostingService(db);
   }
 
   public ensureDefaultBatchesAndPromotions(): void {
@@ -172,9 +175,9 @@ export class BatchAndPromotionRepository {
     syncProductStock?: boolean;
   }): ProductBatch {
     const prod = this.db
-      .prepare('SELECT id, name, current_cost_price, stock_qty, supplier_id FROM products WHERE id = ?')
+      .prepare('SELECT id, name, activity_id, current_cost_price, stock_qty, supplier_id FROM products WHERE id = ?')
       .get(input.productId) as
-      | { id: string; name: string; current_cost_price: number; stock_qty: number; supplier_id: string | null }
+      | { id: string; name: string; activity_id: string; current_cost_price: number; stock_qty: number; supplier_id: string | null }
       | undefined;
     if (!prod) throw new Error('الصنف غير موجود.');
 
@@ -210,6 +213,18 @@ export class BatchAndPromotionRepository {
 
       if (input.syncProductStock) {
         const nextStock = Number((Number(prod.stock_qty) + qty).toFixed(3));
+        this.costing.receiveStock({
+          productId: prod.id,
+          activityId: prod.activity_id as import('../../shared/types.ts').StoreActivityId,
+          sourceType: 'manual_batch_receipt',
+          sourceId: id,
+          batchId: id,
+          quantity: qty,
+          unitCost: costPrice,
+          receivedAt: now,
+          actorName: 'system',
+          notes: 'استلام تشغيلة مع تحديث رصيد الصنف',
+        });
         this.db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?').run(nextStock, now, prod.id);
       }
     });
