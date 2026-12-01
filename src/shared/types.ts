@@ -332,6 +332,8 @@ export interface InvoiceItem {
   quantity: number;
   /** Snapshotted at the exact moment of sale — immune to future cost changes */
   unitCostAtSale: number;
+  /** Exact extended COGS snapshot for this invoice line. */
+  lineCostAtSale?: number;
   /** Snapshotted at the exact moment of sale — immune to future price changes */
   unitSalePrice: number;
   priceTier?: PriceTier;
