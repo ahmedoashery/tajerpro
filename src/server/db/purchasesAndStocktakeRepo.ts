@@ -633,7 +633,7 @@ export class PurchasesAndStocktakeRepository {
       for (const oldItem of existing.items) {
         const reversedExactLayer = this.costing.reverseUnconsumedPurchaseReceipt({
           productId: oldItem.productId,
-          activityId: settings.activityId,
+          activityId: existing.activityId,
           purchaseId,
           purchaseItemId: oldItem.id,
           actorName,
