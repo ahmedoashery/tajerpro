@@ -349,6 +349,7 @@ export class PurchasesAndStocktakeRepository {
             syncProductStock: false,
           });
           createdBatchId = batch.id;
+          this.db.prepare('UPDATE purchase_items SET batch_id = ? WHERE id = ?').run(batch.id, item.id);
         }
 
         // Every purchase receipt creates an accounting cost layer, whether or not
@@ -719,6 +720,7 @@ export class PurchasesAndStocktakeRepository {
             syncProductStock: false,
           });
           createdBatchId = batch.id;
+          this.db.prepare('UPDATE purchase_items SET batch_id = ? WHERE id = ?').run(batch.id, item.id);
         }
         this.costing.receiveStock({
           productId: item.product.id,
