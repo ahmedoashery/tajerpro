@@ -380,9 +380,24 @@ export class DataExchangeRepository {
               terminalName: 'استيراد Excel / CSV',
             });
             if (activityId !== settings.activityId) {
-              this.db
-                .prepare('UPDATE products SET activity_id = ? WHERE id = ?')
-                .run(activityId, created.product.id);
+              const activityNow = new Date().toISOString();
+              this.deps.inventoryCosting.getActivityPolicy(activityId);
+              this.db.transaction(() => {
+                this.db
+                  .prepare('UPDATE products SET activity_id = ? WHERE id = ?')
+                  .run(activityId, created.product.id);
+                this.db
+                  .prepare('UPDATE inventory_cost_layers SET activity_id = ? WHERE product_id = ?')
+                  .run(activityId, created.product.id);
+                this.db
+                  .prepare('UPDATE inventory_cost_transactions SET activity_id = ? WHERE product_id = ?')
+                  .run(activityId, created.product.id);
+                this.db.prepare(`
+                  UPDATE activity_inventory_policies
+                  SET locked_at = COALESCE(locked_at, ?), updated_at = ?
+                  WHERE activity_id = ?
+                `).run(activityNow, activityNow, activityId);
+              })();
             }
             byBarcode.set(created.product.barcode, created.product);
             bySku.set(created.product.sku.toLowerCase(), created.product);
