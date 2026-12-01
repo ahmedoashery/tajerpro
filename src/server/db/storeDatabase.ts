@@ -89,6 +89,7 @@ import {
   writeAtomicProtectedArchiveFile,
 } from './backupService.ts';
 import { BatchAndPromotionRepository } from './batchAndPromotionRepo.ts';
+import { InventoryCostingService } from './inventoryCostingService.ts';
 import { DataExchangeRepository } from './dataExchangeRepo.ts';
 import { EquityRepository } from './equityRepository.ts';
 import { PartnersRepository } from './partnersRepo.ts';
@@ -230,6 +231,7 @@ export class StoreDatabase {
   private revokedTokenJtis = new Map<string, number>();
   private equityRepo: EquityRepository;
   private batchRepo: BatchAndPromotionRepository;
+  private inventoryCosting: InventoryCostingService;
   private treasuryExpensesRepo: TreasuryAndExpensesRepository;
   private partnersRepo: PartnersRepository;
   private purchasesRepo: PurchasesAndStocktakeRepository;
@@ -252,6 +254,7 @@ export class StoreDatabase {
     }
     this.db.pragma('foreign_keys = ON');
     new SchemaManager(this.db).initialize();
+    this.inventoryCosting = new InventoryCostingService(this.db);
     this.scheduledReportsRepo = new ScheduledReportsRepository(this.db);
     this.quotationsRepo = new QuotationsRepository(this.db, {
       getProductById: (id) => this.getProductById(id),
@@ -2154,6 +2157,8 @@ export class StoreDatabase {
 
     const updatedProducts: Product[] = [];
     const movements: StockMovement[] = [];
+    const costAllocationsByItem = new Map<string, ReturnType<InventoryCostingService['consumeForSale']>['allocations']>();
+    const batchAllocationsByItem = new Map<string, Array<{ batchId: string; quantity: number }>>();
     const allTreasuries = this.getTreasuries();
     const defaultTreasuryForMethod = (m: Exclude<PaymentMethod, 'split'>): TreasuryAccount | null => {
       const typeMap: Record<string, TreasuryType> = {
@@ -2244,9 +2249,22 @@ export class StoreDatabase {
           resolvedUnitPrice = prod.currentSalePrice;
         }
 
+        const itemId = `item-${crypto.randomBytes(4).toString('hex')}`;
+        const batchAllocations = this.batchRepo.consumeFefoBatches(prod.id, qty);
+        const costConsumption = this.inventoryCosting.consumeForSale({
+          productId: prod.id,
+          activityId: prod.activityId,
+          quantity: qty,
+          invoiceId: invId,
+          invoiceItemId: itemId,
+          actorName: cashierName,
+          createdAt: now,
+        });
+        costAllocationsByItem.set(itemId, costConsumption.allocations);
+        batchAllocationsByItem.set(itemId, batchAllocations);
+
         const nextStock = Number((prod.stockQty - qty).toFixed(3));
         this.db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?').run(nextStock, now, prod.id);
-        this.batchRepo.consumeFefoBatches(prod.id, qty);
 
         const moveId = `mv-${crypto.randomBytes(4).toString('hex')}`;
         this.db
@@ -2260,7 +2278,7 @@ export class StoreDatabase {
         const gross = Number((resolvedUnitPrice * qty).toFixed(2));
         const cappedDisc = Math.min(gross, disc);
         const lineTotal = Number(Math.max(0, gross - cappedDisc).toFixed(2));
-        const lineCost = Number((prod.currentCostPrice * qty).toFixed(2));
+        const lineCost = roundMoney(costConsumption.totalCost);
         const lineProfit = Number((lineTotal - lineCost).toFixed(2));
 
         subtotal += gross;
@@ -2268,7 +2286,7 @@ export class StoreDatabase {
         totalCostAtSale += lineCost;
 
         resolvedItems.push({
-          id: `item-${crypto.randomBytes(4).toString('hex')}`,
+          id: itemId,
           invoiceId: invId,
           productId: prod.id,
           productName: prod.name,
@@ -2277,7 +2295,7 @@ export class StoreDatabase {
           unit: prod.unit,
           quantity: qty,
           returnedQuantity: 0,
-          unitCostAtSale: prod.currentCostPrice,
+          unitCostAtSale: costConsumption.unitCost,
           unitSalePrice: resolvedUnitPrice,
           priceTier: resolvedTier,
           discountAmount: cappedDisc,
@@ -2585,6 +2603,27 @@ export class StoreDatabase {
           item.lineTotal,
           item.lineProfit
         );
+      }
+
+      this.inventoryCosting.persistSaleAllocations(
+        resolvedItems.flatMap((item) => costAllocationsByItem.get(item.id) || [])
+      );
+      const insertBatchIssue = this.db.prepare(`
+        INSERT INTO inventory_batch_issue_allocations
+          (id, invoice_id, invoice_item_id, batch_id, quantity, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of resolvedItems) {
+        for (const allocation of batchAllocationsByItem.get(item.id) || []) {
+          insertBatchIssue.run(
+            `ibia-${crypto.randomBytes(8).toString('hex')}`,
+            invId,
+            item.id,
+            allocation.batchId,
+            allocation.quantity,
+            now
+          );
+        }
       }
 
       if (input.customerId && customerRow) {
