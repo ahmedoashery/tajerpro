@@ -473,9 +473,11 @@ export function registerSecurityAndDataRoutes(
   app.post('/api/database/test-mysql', async (req, res) => {
     if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
     const { host, port, user, password, database, ssl, connectionLimit } = req.body || {};
-    const dbCheck = validateMysqlDatabaseName(String(database || 'tajirpro_pos'));
-    if (!dbCheck.valid) {
-      res.status(400).json({ ok: false, message: dbCheck.error });
+    let safeDbName: string;
+    try {
+      safeDbName = validateMysqlDatabaseName(String(database || 'tajirpro_pos'));
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : 'اسم قاعدة البيانات غير صالح.' });
       return;
     }
     const result = await testExternalMysqlConnection({
@@ -483,7 +485,7 @@ export function registerSecurityAndDataRoutes(
       port: Number(port || 3306),
       user: String(user || 'root'),
       password: String(password || ''),
-      database: dbCheck.name,
+      database: safeDbName,
       ssl: Boolean(ssl),
     });
     if (result.ok) {
@@ -492,7 +494,7 @@ export function registerSecurityAndDataRoutes(
           host: String(host || '127.0.0.1'),
           port: Number(port || 3306),
           user: String(user || 'root'),
-          database: dbCheck.name,
+          database: safeDbName,
           connected: true,
           ssl: Boolean(ssl),
           connectionLimit: Number(connectionLimit || 10),
@@ -505,9 +507,11 @@ export function registerSecurityAndDataRoutes(
   app.post('/api/database/provision-mysql', async (req, res) => {
     if (!auth.checkActorPerm(req, res, 'manage_security_rbac')) return;
     const { host, port, user, password, database, ssl } = req.body || {};
-    const dbCheck = validateMysqlDatabaseName(String(database || 'tajirpro_pos'));
-    if (!dbCheck.valid) {
-      res.status(400).json({ ok: false, message: dbCheck.error });
+    let safeDbName: string;
+    try {
+      safeDbName = validateMysqlDatabaseName(String(database || 'tajirpro_pos'));
+    } catch (err) {
+      res.status(400).json({ ok: false, message: err instanceof Error ? err.message : 'اسم قاعدة البيانات غير صالح.' });
       return;
     }
     const result = await provisionExternalMysqlSchema({
@@ -515,7 +519,7 @@ export function registerSecurityAndDataRoutes(
       port: Number(port || 3306),
       user: String(user || 'root'),
       password: String(password || ''),
-      database: dbCheck.name,
+      database: safeDbName,
       ssl: Boolean(ssl),
     });
     res.json(result);
@@ -527,12 +531,12 @@ export function registerSecurityAndDataRoutes(
     const nextDriver = dbDriver === 'mysql' ? 'mysql' : 'sqlite';
     let safeDbName = String(mysqlConfig?.database || 'tajirpro_pos').trim();
     if (nextDriver === 'mysql' || mysqlConfig?.database) {
-      const dbCheck = validateMysqlDatabaseName(safeDbName || 'tajirpro_pos');
-      if (!dbCheck.valid) {
-        res.status(400).json({ error: dbCheck.error });
+      try {
+        safeDbName = validateMysqlDatabaseName(safeDbName || 'tajirpro_pos');
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'اسم قاعدة البيانات غير صالح.' });
         return;
       }
-      safeDbName = dbCheck.name;
     }
     const actor = auth.getActorContext(req);
     const settings = storeDb.updateStoreSettings({

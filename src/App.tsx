@@ -73,6 +73,7 @@ function AppShell() {
   const {
     serverUrl,
     setServerUrl,
+    authToken,
     isAuthenticated,
     isServerlessHost,
     snapshot,
@@ -524,7 +525,7 @@ function AppShell() {
     snapshot.locked || (snapshot.settings.requireLoginOnStart && !isAuthenticated) || !currentUser
   );
 
-  if (mustShowLockGate) {
+  if (mustShowLockGate || !currentUser) {
     return (
       <div className="min-h-screen bg-slate-100 dark:bg-[#0b1120]">
         <LoginModal
