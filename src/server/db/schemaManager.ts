@@ -336,7 +336,7 @@ export class SchemaManager {
       CREATE TABLE IF NOT EXISTS activity_inventory_policies (
         activity_id TEXT PRIMARY KEY,
         valuation_method TEXT NOT NULL DEFAULT 'FIFO' CHECK (valuation_method IN ('FIFO', 'MOVING_AVERAGE')),
-        default_issue_policy TEXT NOT NULL DEFAULT 'FIFO' CHECK (default_issue_policy IN ('FEFO', 'FIFO', 'MANUAL')),
+        default_issue_policy TEXT NOT NULL DEFAULT 'FEFO' CHECK (default_issue_policy IN ('FEFO', 'FIFO', 'MANUAL')),
         locked_at TEXT,
         policy_version INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
