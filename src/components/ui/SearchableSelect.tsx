@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Search, X } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
@@ -154,7 +154,7 @@ export function SearchableSelect({
     optionRefs.current.get(activeIndex)?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex, open, visibleCount]);
 
-  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (filteredOptions.length === 0) return;
