@@ -3633,6 +3633,7 @@ export class StoreDatabase {
       {
         db: this.db,
         batchRepo: this.batchRepo,
+        inventoryCosting: this.inventoryCosting,
         getInvoiceById: (id) => this.getInvoiceById(id),
         getProductById: (id) => this.getProductById(id),
         getMovementById: (id) => this.getMovementById(id),
