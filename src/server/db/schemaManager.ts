@@ -645,7 +645,7 @@ export class SchemaManager {
     this.db.prepare(`
       INSERT OR IGNORE INTO activity_inventory_policies
         (activity_id, valuation_method, default_issue_policy, locked_at, policy_version, created_at, updated_at)
-      SELECT activity_id, 'FIFO', 'FIFO', NULL, 1, ?, ?
+      SELECT activity_id, 'FIFO', 'FEFO', NULL, 1, ?, ?
       FROM (
         SELECT DISTINCT activity_id FROM products
         UNION
