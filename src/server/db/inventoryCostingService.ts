@@ -355,6 +355,60 @@ export class InventoryCostingService {
     };
   }
 
+  public reverseUnconsumedPurchaseReceipt(input: {
+    productId: string;
+    activityId: StoreActivityId;
+    purchaseId: string;
+    purchaseItemId: string;
+    actorName?: string;
+    createdAt?: string;
+  }): boolean {
+    const layer = this.db.prepare(`
+      SELECT id, original_qty, remaining_qty, unit_cost, remaining_value
+      FROM inventory_cost_layers
+      WHERE product_id = ? AND source_type = 'purchase_line'
+        AND source_id = ? AND source_line_id = ?
+      LIMIT 1
+    `).get(input.productId, input.purchaseId, input.purchaseItemId) as {
+      id: string;
+      original_qty: number;
+      remaining_qty: number;
+      unit_cost: number;
+      remaining_value: number;
+    } | undefined;
+    if (!layer) return false;
+    if (Number(layer.remaining_qty) + 0.0001 < Number(layer.original_qty)) {
+      throw new Error('لا يمكن تعديل فاتورة التوريد: تم استهلاك جزء من طبقة تكلفة هذا الصنف. استخدم مرتجع مشتريات أو تسوية معتمدة بدلاً من تعديل المصدر التاريخي.');
+    }
+
+    const now = input.createdAt || new Date().toISOString();
+    const qty = Number(layer.remaining_qty);
+    const value = Number(layer.remaining_value);
+    this.db.prepare(`
+      UPDATE inventory_cost_layers
+      SET remaining_qty = 0, remaining_value = 0
+      WHERE id = ?
+    `).run(layer.id);
+    this.db.prepare(`
+      INSERT INTO inventory_cost_transactions (
+        id, product_id, activity_id, movement_type, source_type, source_id,
+        quantity_delta, value_delta, unit_cost, actor_name, notes, created_at
+      ) VALUES (?, ?, ?, 'PURCHASE_EDIT_REVERSAL', 'purchase_edit', ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      makeId('ict'),
+      input.productId,
+      input.activityId,
+      `${input.purchaseId}:${input.purchaseItemId}`,
+      -qty,
+      -value,
+      Number(layer.unit_cost),
+      input.actorName || '',
+      'عكس طبقة توريد غير مستهلكة بسبب تعديل فاتورة المشتريات',
+      now
+    );
+    return true;
+  }
+
   public consumeForStockOut(input: {
     productId: string;
     activityId: StoreActivityId;
