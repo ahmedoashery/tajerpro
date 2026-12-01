@@ -149,6 +149,13 @@ export class BatchAndPromotionRepository {
   }
 
   public deleteBatch(id: string): void {
+    const batch = this.db.prepare(
+      'SELECT qty FROM product_batches WHERE id = ?'
+    ).get(id) as { qty: number } | undefined;
+    if (!batch) return;
+    if (Number(batch.qty || 0) > 0.0001) {
+      throw new Error('لا يمكن حذف تشغيلة لها رصيد متاح. استخدم تسوية موثقة أولاً.');
+    }
     this.db.prepare('DELETE FROM product_batches WHERE id = ?').run(id);
   }
 
