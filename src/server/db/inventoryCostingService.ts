@@ -109,10 +109,9 @@ export class InventoryCostingService {
     activityId: StoreActivityId;
     valuationMethod: InventoryValuationMethod;
     defaultIssuePolicy: 'FEFO' | 'FIFO' | 'MANUAL';
-    allowInitialSetup?: boolean;
   }): ActivityInventoryPolicy {
     const current = this.getActivityPolicy(input.activityId);
-    if (current.lockedAt && !input.allowInitialSetup) {
+    if (current.lockedAt) {
       throw new Error('لا يمكن تغيير طريقة تقييم المخزون بعد بدء الحركات. يلزم إجراء تحويل معتمد.');
     }
 
@@ -121,7 +120,7 @@ export class InventoryCostingService {
       WHERE activity_id = ? LIMIT 1
     `).get(input.activityId));
 
-    if (hasPostedMovement && !input.allowInitialSetup) {
+    if (hasPostedMovement) {
       throw new Error('طريقة تقييم المخزون مقفلة لوجود حركات مخزنية سابقة.');
     }
 
