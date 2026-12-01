@@ -2070,6 +2070,39 @@ export class StoreDatabase {
     const actorName = (input.actorName || 'صاحب المحل').trim();
 
     const tx = this.db.transaction(() => {
+      const deltaQty = Number(input.deltaQty);
+      if (!Number.isFinite(deltaQty) || Math.abs(deltaQty) < 0.0001) {
+        throw new Error('كمية التسوية يجب أن تكون رقماً غير صفري.');
+      }
+      if (deltaQty > 0) {
+        const receiptCost = Number(input.newCostPrice ?? existing.currentCostPrice);
+        if (!Number.isFinite(receiptCost) || receiptCost <= 0) {
+          throw new Error('يجب تحديد تكلفة موثقة موجبة لتسوية المخزون بالزيادة.');
+        }
+        this.inventoryCosting.receiveStock({
+          productId: existing.id,
+          activityId: existing.activityId,
+          sourceType: 'stock_adjustment_increase',
+          sourceId: moveId,
+          quantity: deltaQty,
+          unitCost: receiptCost,
+          receivedAt: now,
+          actorName,
+          notes: input.reason,
+        });
+      } else {
+        this.inventoryCosting.consumeForStockOut({
+          productId: existing.id,
+          activityId: existing.activityId,
+          quantity: Math.abs(deltaQty),
+          sourceType: 'STOCK_ADJUSTMENT_DECREASE',
+          sourceId: moveId,
+          actorName,
+          notes: input.reason,
+          createdAt: now,
+        });
+      }
+
       this.db
         .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?')
         .run(nextQty, now, input.productId);
