@@ -370,6 +370,11 @@ export function SystemQuickMenuBar({
           onClick: () => onOpenReportsTab('inventory_health'),
         },
         {
+          label: 'استعلام الأصناف والأسعار والبيانات التفصيلية',
+          disabled: !perms.view_reports,
+          onClick: () => onOpenReportsTab('item_inquiry'),
+        },
+        {
           label: 'المركز المالي والخزائن والذمم',
           disabled: !perms.view_reports,
           onClick: () => onOpenReportsTab('financial_summary'),
