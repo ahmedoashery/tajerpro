@@ -13,6 +13,7 @@ import type {
 } from '../../shared/types.ts';
 import { roundMoney } from '../security/requestValidation.ts';
 import type { BatchAndPromotionRepository } from './batchAndPromotionRepo.ts';
+import type { InventoryCostingService } from './inventoryCostingService.ts';
 
 export type PartialRefundStrategy = 'cash' | 'instapay' | 'wallet' | 'reduce_credit' | 'store_credit';
 
@@ -38,6 +39,7 @@ export interface PartialReturnOrExchangeInput {
 export interface PartialReturnDeps {
   db: Database.Database;
   batchRepo: BatchAndPromotionRepository;
+  inventoryCosting: InventoryCostingService;
   getInvoiceById: (id: string) => Invoice | null;
   getProductById: (id: string) => Product | null;
   getMovementById: (id: string) => StockMovement | null;
@@ -208,12 +210,24 @@ export function executePartialReturnOrExchange(
   const createdReturnItems: InvoiceReturnItem[] = [];
 
   const tx = deps.db.transaction(() => {
+    deps.inventoryCosting.restoreSaleCost(
+      existing.id,
+      new Map(linePlans.map((plan) => [plan.item.id, plan.returnQty])),
+      safeActor,
+      'customer_return'
+    );
+
     for (const plan of linePlans) {
       const prod = deps.getProductById(plan.item.productId);
       if (prod) {
         const nextStock = Number((prod.stockQty + plan.returnQty).toFixed(3));
         deps.db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ?').run(nextStock, now, prod.id);
-        deps.batchRepo.restoreBatchQty(prod.id, plan.returnQty);
+        const restoredExactBatches = deps.batchRepo.restoreBatchIssueAllocations(
+          plan.item.id,
+          plan.returnQty,
+          plan.item.quantity
+        );
+        if (!restoredExactBatches) deps.batchRepo.restoreBatchQty(prod.id, plan.returnQty);
 
         const moveId = `mv-${crypto.randomBytes(4).toString('hex')}`;
         deps.db
