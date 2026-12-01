@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
@@ -40,6 +40,9 @@ export function SearchableSelect({
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query, 200);
   const [visibleCount, setVisibleCount] = useState(batchSize);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const listboxId = useId();
+  const optionRefs = useRef(new Map<number, HTMLButtonElement>());
   const [portalRect, setPortalRect] = useState<{
     top: number;
     left: number;
@@ -71,6 +74,15 @@ export function SearchableSelect({
   useEffect(() => {
     setVisibleCount(batchSize);
   }, [debouncedQuery, batchSize, open]);
+
+  useEffect(() => {
+    if (!open) {
+      setActiveIndex(-1);
+      return;
+    }
+    const selectedIndex = filteredOptions.findIndex((option) => option.value === value);
+    setActiveIndex(selectedIndex >= 0 ? selectedIndex : filteredOptions.length > 0 ? 0 : -1);
+  }, [open, filteredOptions, value]);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -137,6 +149,44 @@ export function SearchableSelect({
   const visibleSlice = filteredOptions.slice(0, visibleCount);
   const hasMore = visibleCount < filteredOptions.length;
 
+  useEffect(() => {
+    if (!open || activeIndex < 0 || activeIndex >= visibleCount) return;
+    optionRefs.current.get(activeIndex)?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, open, visibleCount]);
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (filteredOptions.length === 0) return;
+      const direction = e.key === 'ArrowDown' ? 1 : -1;
+      const nextIndex = activeIndex < 0
+        ? (direction > 0 ? 0 : Math.min(visibleCount, filteredOptions.length) - 1)
+        : Math.max(0, Math.min(filteredOptions.length - 1, activeIndex + direction));
+      setActiveIndex(nextIndex);
+      if (nextIndex >= visibleCount) {
+        setVisibleCount((current) => Math.min(filteredOptions.length, Math.max(current, nextIndex + 1)));
+      }
+      return;
+    }
+
+    if (e.key === 'Home' || e.key === 'End') {
+      if (filteredOptions.length === 0) return;
+      e.preventDefault();
+      const nextIndex = e.key === 'Home' ? 0 : Math.min(visibleCount, filteredOptions.length) - 1;
+      setActiveIndex(nextIndex);
+      return;
+    }
+
+    if (e.key === 'Enter' && activeIndex >= 0 && activeIndex < filteredOptions.length) {
+      e.preventDefault();
+      const option = filteredOptions[activeIndex];
+      if (option) {
+        onChange(option.value);
+        setOpen(false);
+      }
+    }
+  };
+
   const dropdownContent = (
     <div
       ref={portalRef}
@@ -167,6 +217,12 @@ export function SearchableSelect({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls={listboxId}
+            aria-expanded={open}
+            aria-activedescendant={activeIndex >= 0 && activeIndex < visibleCount ? `${listboxId}-option-${activeIndex}` : undefined}
             placeholder={searchPlaceholder}
             className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-7 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:bg-slate-950"
           />
@@ -186,6 +242,8 @@ export function SearchableSelect({
       {/* Infinite Scroll Options List */}
       <div
         ref={listRef}
+        id={listboxId}
+        role="listbox"
         onScroll={handleScroll}
         className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70"
       >
@@ -194,20 +252,31 @@ export function SearchableSelect({
             لا توجد نتائج مطابقة للبحث
           </div>
         ) : (
-          visibleSlice.map((opt) => {
+          visibleSlice.map((opt, index) => {
             const isSelected = opt.value === value;
+            const isActive = index === activeIndex;
             return (
               <button
                 key={opt.value}
+                ref={(el) => {
+                  if (el) optionRefs.current.set(index, el);
+                  else optionRefs.current.delete(index);
+                }}
+                id={`${listboxId}-option-${index}`}
+                role="option"
+                aria-selected={isSelected}
                 type="button"
+                onMouseEnter={() => setActiveIndex(index)}
                 onClick={() => {
                   onChange(opt.value);
                   setOpen(false);
                 }}
                 className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-right text-xs transition-colors ${
-                  isSelected
-                    ? 'bg-emerald-50 font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'
-                    : 'text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800/80'
+                  isActive
+                    ? 'bg-emerald-100 font-semibold text-emerald-900 ring-1 ring-inset ring-emerald-500/50 dark:bg-emerald-500/25 dark:text-emerald-100 dark:ring-emerald-400/50'
+                    : isSelected
+                      ? 'bg-emerald-50 font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'
+                      : 'text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800/80'
                 }`}
               >
                 <div className="min-w-0 flex-1 space-y-0.5">
@@ -255,6 +324,8 @@ export function SearchableSelect({
       <button
         type="button"
         disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
         onClick={() => !disabled && setOpen((o) => !o)}
         className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-right text-sm text-slate-900 transition-colors hover:border-slate-300 focus:border-emerald-600 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:border-slate-600 dark:focus:bg-slate-900"
       >
