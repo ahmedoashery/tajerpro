@@ -2,6 +2,7 @@ import {
   Activity,
   Barcode,
   ClipboardCheck,
+  ClipboardList,
   Copy,
   Edit3,
   FileSpreadsheet,
@@ -48,6 +49,7 @@ import {
   StocktakeModal,
 } from './inventory/InventoryOperationsModals';
 import { ProductImportModal } from './inventory/ProductImportWorkspace';
+import { AggregateTrackingReconciliationModal } from './inventory/AggregateTrackingReconciliationModal';
 import {
   ActiveExcelFiltersBar,
   type ExcelColumnDef,
@@ -122,6 +124,7 @@ export function InventoryView({
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
   const [historyProduct, setHistoryProduct] = useState<Product | null>(null);
   const [showStocktakeModal, setShowStocktakeModal] = useState(false);
+  const [showAggregateReconciliation, setShowAggregateReconciliation] = useState(false);
   const [showBulkPriceModal, setShowBulkPriceModal] = useState(false);
   const [showMovementsModal, setShowMovementsModal] = useState(false);
   const [showBatchesModal, setShowBatchesModal] = useState(false);
@@ -620,6 +623,17 @@ export function InventoryView({
                   <span>جرد فعلي ومطابقة</span>
                 </button>
               )}
+
+              {canEditStockAndPrices && canViewCosts && (
+                <button
+                  type="button"
+                  onClick={() => setShowAggregateReconciliation(true)}
+                  className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 dark:border-sky-900 dark:bg-sky-950/30 dark:text-sky-200 dark:hover:bg-sky-950/50 whitespace-nowrap"
+                >
+                  <ClipboardList className="h-4 w-4" />
+                  <span>فحص التحويل للمخزون الإجمالي</span>
+                </button>
+              )}
             </>
           )}
 
@@ -1070,6 +1084,13 @@ export function InventoryView({
         apiFetch={apiFetch}
         onClose={() => setShowStocktakeModal(false)}
         onSuccess={onMutated}
+      />
+
+      <AggregateTrackingReconciliationModal
+        open={showAggregateReconciliation}
+        canViewCosts={canViewCosts}
+        apiFetch={apiFetch}
+        onClose={() => setShowAggregateReconciliation(false)}
       />
 
       <BulkPriceModal
