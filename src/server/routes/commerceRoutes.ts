@@ -361,6 +361,7 @@ export function registerCommerceRoutes(
   app.get('/api/inventory/tracking-reconciliation', (req, res) => {
     try {
       if (!auth.checkActorPerm(req, res, 'edit_prices_stock')) return;
+      if (!auth.checkActorPerm(req, res, 'view_profits_costs')) return;
       const productId = typeof req.query.productId === 'string' ? req.query.productId.trim() : undefined;
       res.json(storeDb.previewAggregateTrackingTransition(productId || undefined));
     } catch (err) {
