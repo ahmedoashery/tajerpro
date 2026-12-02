@@ -577,6 +577,12 @@ export class SchemaManager {
     }
   }
 
+  private addColumnIfMissing(table: string, column: string, definition: string): void {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (columns.some((entry) => entry.name === column)) return;
+    this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
+  }
+
   private runMigrations(): void {
     this.safeAlter(`ALTER TABLE store_settings ADD COLUMN role_permissions_json TEXT NOT NULL DEFAULT '{}'`);
     this.safeAlter(`ALTER TABLE store_settings ADD COLUMN vat_percent REAL NOT NULL DEFAULT 0`);
@@ -588,6 +594,11 @@ export class SchemaManager {
     this.safeAlter(`ALTER TABLE customers ADD COLUMN credit_limit REAL NOT NULL DEFAULT 5000`);
     this.safeAlter(`ALTER TABLE customers ADD COLUMN notes TEXT NOT NULL DEFAULT ''`);
     this.safeAlter(`ALTER TABLE suppliers ADD COLUMN notes TEXT NOT NULL DEFAULT ''`);
+    this.addColumnIfMissing(
+      'products',
+      'inventory_tracking_mode',
+      "inventory_tracking_mode TEXT NOT NULL DEFAULT 'legacy' CHECK (inventory_tracking_mode IN ('legacy', 'aggregate'))"
+    );
     this.safeAlter(`ALTER TABLE products ADD COLUMN max_stock_limit REAL NOT NULL DEFAULT 60`);
     this.safeAlter(`ALTER TABLE invoices ADD COLUMN activity_id TEXT NOT NULL DEFAULT 'grocery'`);
     this.safeAlter(`ALTER TABLE invoice_items ADD COLUMN activity_id TEXT NOT NULL DEFAULT 'grocery'`);
