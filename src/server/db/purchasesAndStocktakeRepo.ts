@@ -1137,6 +1137,164 @@ export class PurchasesAndStocktakeRepository {
     };
   }
 
+  /**
+   * Read-only preflight for converting a legacy product to aggregate stock tracking.
+   * This method intentionally performs SELECT-only queries and never changes stock,
+   * batches, cost layers, migration issues, or tracking mode.
+   */
+  public previewAggregateTrackingTransition(productId?: string): {
+    checkedAt: string;
+    readOnly: true;
+    summary: { total: number; eligible: number; blocked: number; needsReview: number };
+    items: Array<{
+      productId: string;
+      sku: string;
+      name: string;
+      trackingMode: string;
+      status: 'eligible' | 'blocked' | 'needs_review';
+      stockQty: number;
+      batchQty: number;
+      costLayerQty: number;
+      costLayerValue: number;
+      costLayerCount: number;
+      historicalBatchAllocationCount: number;
+      openIssueCount: number;
+      pendingInvoiceCount: number;
+      reasons: string[];
+    }>;
+  } {
+    const rows = this.db.prepare(`
+      SELECT
+        p.id, p.sku, p.name, p.inventory_tracking_mode, p.stock_qty,
+        COALESCE(b.batch_qty, 0) AS batch_qty,
+        COALESCE(b.invalid_batch_count, 0) AS invalid_batch_count,
+        COALESCE(c.layer_qty, 0) AS layer_qty,
+        COALESCE(c.layer_value, 0) AS layer_value,
+        COALESCE(c.layer_count, 0) AS layer_count,
+        COALESCE(c.invalid_layer_count, 0) AS invalid_layer_count,
+        COALESCE(c.value_mismatch_count, 0) AS value_mismatch_count,
+        COALESCE(i.open_issue_count, 0) AS open_issue_count,
+        COALESCE(a.allocation_count, 0) AS allocation_count,
+        COALESCE(a.orphan_allocation_count, 0) AS orphan_allocation_count,
+        COALESCE(v.pending_invoice_count, 0) AS pending_invoice_count
+      FROM products p
+      LEFT JOIN (
+        SELECT product_id,
+          SUM(qty) AS batch_qty,
+          SUM(CASE WHEN qty < -0.0001 OR cost_price < 0 THEN 1 ELSE 0 END) AS invalid_batch_count
+        FROM product_batches GROUP BY product_id
+      ) b ON b.product_id = p.id
+      LEFT JOIN (
+        SELECT product_id,
+          SUM(remaining_qty) AS layer_qty,
+          SUM(remaining_value) AS layer_value,
+          COUNT(*) AS layer_count,
+          SUM(CASE WHEN remaining_qty < -0.0000001 OR remaining_value < -0.0001 OR unit_cost < 0 THEN 1 ELSE 0 END) AS invalid_layer_count,
+          SUM(CASE WHEN ABS(remaining_value - (remaining_qty * unit_cost)) > 0.02 THEN 1 ELSE 0 END) AS value_mismatch_count
+        FROM inventory_cost_layers GROUP BY product_id
+      ) c ON c.product_id = p.id
+      LEFT JOIN (
+        SELECT product_id, COUNT(*) AS open_issue_count
+        FROM inventory_cost_migration_issues
+        WHERE status = 'open'
+        GROUP BY product_id
+      ) i ON i.product_id = p.id
+      LEFT JOIN (
+        SELECT ii.product_id,
+          COUNT(*) AS allocation_count,
+          SUM(CASE WHEN b.id IS NULL THEN 1 ELSE 0 END) AS orphan_allocation_count
+        FROM inventory_batch_issue_allocations a
+        JOIN invoice_items ii ON ii.id = a.invoice_item_id
+        LEFT JOIN product_batches b ON b.id = a.batch_id
+        GROUP BY ii.product_id
+      ) a ON a.product_id = p.id
+      LEFT JOIN (
+        SELECT ii.product_id, COUNT(DISTINCT inv.id) AS pending_invoice_count
+        FROM invoice_items ii
+        JOIN invoices inv ON inv.id = ii.invoice_id
+        WHERE LOWER(COALESCE(inv.status, '')) IN ('draft', 'pending', 'submitted')
+        GROUP BY ii.product_id
+      ) v ON v.product_id = p.id
+      WHERE (? IS NULL OR p.id = ?)
+      ORDER BY p.name COLLATE NOCASE ASC, p.id ASC
+    `).all(productId || null, productId || null) as Array<Record<string, unknown>>;
+
+    const items = rows.map((row) => {
+      const stockQty = Number(row.stock_qty || 0);
+      const batchQty = Number(row.batch_qty || 0);
+      const costLayerQty = Number(row.layer_qty || 0);
+      const costLayerValue = Number(row.layer_value || 0);
+      const reasons: string[] = [];
+      let status: 'eligible' | 'blocked' | 'needs_review' = 'eligible';
+
+      const block = (reason: string) => { status = 'blocked'; reasons.push(reason); };
+      const review = (reason: string) => {
+        if (status !== 'blocked') status = 'needs_review';
+        reasons.push(reason);
+      };
+
+      if (!Number.isFinite(stockQty) || stockQty < -0.0001) {
+        block('رصيد الصنف غير صالح أو سالب.');
+      }
+      if (Number(row.invalid_batch_count || 0) > 0) {
+        block('توجد كميات تشغيلات أو تكاليف تشغيلات غير صالحة.');
+      }
+      if (batchQty > stockQty + 0.0001) {
+        block('مجموع كميات التشغيلات أكبر من رصيد الصنف.');
+      }
+      if (Number(row.open_issue_count || 0) > 0) {
+        block('توجد مشكلات ترحيل تكلفة مفتوحة لم تتم معالجتها.');
+      }
+      if (Number(row.pending_invoice_count || 0) > 0) {
+        block('توجد فواتير بيع غير مكتملة مرتبطة بالصنف.');
+      }
+      if (Number(row.invalid_layer_count || 0) > 0) {
+        block('توجد طبقات تكلفة بكميات أو قيم غير صالحة.');
+      }
+      if (stockQty > 0.0001 && costLayerQty + 0.0001 < stockQty) {
+        block('طبقات التكلفة الموثقة لا تغطي كامل رصيد الصنف.');
+      }
+      if (costLayerQty > stockQty + 0.0001) {
+        review('إجمالي كميات طبقات التكلفة أكبر من رصيد الصنف ويحتاج إلى مطابقة.');
+      }
+      if (Number(row.value_mismatch_count || 0) > 0) {
+        review('توجد طبقات لا تتطابق قيمتها المتبقية مع الكمية والتكلفة المسجلتين.');
+      }
+      if (Number(row.orphan_allocation_count || 0) > 0) {
+        block('توجد تخصيصات تشغيلات تاريخية تشير إلى تشغيلات غير موجودة.');
+      }
+
+      return {
+        productId: String(row.id),
+        sku: String(row.sku || ''),
+        name: String(row.name || ''),
+        trackingMode: String(row.inventory_tracking_mode || 'legacy'),
+        status,
+        stockQty,
+        batchQty,
+        costLayerQty,
+        costLayerValue,
+        costLayerCount: Number(row.layer_count || 0),
+        historicalBatchAllocationCount: Number(row.allocation_count || 0),
+        openIssueCount: Number(row.open_issue_count || 0),
+        pendingInvoiceCount: Number(row.pending_invoice_count || 0),
+        reasons,
+      };
+    });
+
+    return {
+      checkedAt: new Date().toISOString(),
+      readOnly: true,
+      summary: {
+        total: items.length,
+        eligible: items.filter((item) => item.status === 'eligible').length,
+        blocked: items.filter((item) => item.status === 'blocked').length,
+        needsReview: items.filter((item) => item.status === 'needs_review').length,
+      },
+      items,
+    };
+  }
+
   public applyStocktake(input: {
     items: Array<{ productId: string; actualQty: number }>;
     reason?: string;
