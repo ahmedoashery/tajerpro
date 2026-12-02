@@ -527,8 +527,6 @@ export function NewPurchaseModal({
                     <th className="px-2.5 py-2">الكمية الموردة</th>
                     <th className="px-2.5 py-2">تكلفة الشراء</th>
                     <th className="px-2.5 py-2">سعر البيع الجديد</th>
-                    <th className="px-2.5 py-2">كود التشغيلة</th>
-                    <th className="px-2.5 py-2">تاريخ الصلاحية</th>
                     <th className="px-2.5 py-2">الإجمالي</th>
                     <th className="px-2.5 py-2" />
                   </tr>
@@ -605,39 +603,6 @@ export function NewPurchaseModal({
                               {margin}%
                             </span>
                           </div>
-                        </td>
-                        <td className="px-2.5 py-2">
-                          <input
-                            type="text"
-                            value={it.batchCode || ''}
-                            onChange={(e) =>
-                              setDraftItems((prev) =>
-                                prev.map((row) =>
-                                  row.productId === it.productId
-                                    ? { ...row, batchCode: e.target.value }
-                                    : row
-                                )
-                              )
-                            }
-                            placeholder="LOT-..."
-                            className="w-24 rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                          />
-                        </td>
-                        <td className="px-2.5 py-2">
-                          <input
-                            type="date"
-                            value={it.expiryDate || ''}
-                            onChange={(e) =>
-                              setDraftItems((prev) =>
-                                prev.map((row) =>
-                                  row.productId === it.productId
-                                    ? { ...row, expiryDate: e.target.value }
-                                    : row
-                                )
-                              )
-                            }
-                            className="rounded border border-slate-200 bg-slate-50 px-2 py-1 font-mono-num text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                          />
                         </td>
                         <td className="px-2.5 py-2 font-mono-num font-bold">
                           {formatEGP(it.quantity * it.unitCost)}
