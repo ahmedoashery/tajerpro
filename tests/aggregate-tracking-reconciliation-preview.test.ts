@@ -114,4 +114,43 @@ describe('aggregate tracking reconciliation preview', () => {
       db.close();
     }
   });
+
+  it('blocks products referenced by an incomplete sales invoice', () => {
+    const { db, repo } = createRepository();
+    try {
+      insertProduct(db, 'pending-product', 5);
+      insertCostLayer(db, 'pending-layer', 'pending-product', 5);
+
+      db.prepare(`
+        INSERT INTO invoices (
+          id, invoice_number, activity_id, created_at, cashier_name, terminal_name,
+          customer_name, payment_method, subtotal, grand_total, total_cost_at_sale,
+          total_profit, paid_amount, prev_hash, row_hash, status
+        ) VALUES (
+          'pending-invoice', 'INV-PENDING-1', 'grocery', '2026-01-02T00:00:00.000Z',
+          'Cashier', 'Terminal', 'Walk-in', 'cash', 50, 50, 25, 25, 50,
+          '', '', 'draft'
+        )
+      `).run();
+
+      db.prepare(`
+        INSERT INTO invoice_items (
+          id, invoice_id, product_id, product_name, activity_id, unit, quantity,
+          unit_cost_at_sale, unit_sale_price, line_total, line_profit
+        ) VALUES (
+          'pending-line', 'pending-invoice', 'pending-product', 'Product pending',
+          'grocery', 'piece', 5, 5, 10, 50, 25
+        )
+      `).run();
+
+      const result = repo.previewAggregateTrackingTransition('pending-product');
+      assert.equal(result.summary.blocked, 1);
+      assert.equal(result.items[0].status, 'blocked');
+      assert.equal(result.items[0].pendingInvoiceCount, 1);
+      assert.ok(result.items[0].reasons.some((reason) => reason.includes('فواتير بيع غير مكتملة')));
+    } finally {
+      db.close();
+    }
+  });
+
 });
