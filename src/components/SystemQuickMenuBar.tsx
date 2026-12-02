@@ -30,7 +30,7 @@ export type PartnersTargetTab = 'customers' | 'suppliers' | 'epayments';
 export type InventoryTargetModal = 'add_product' | 'batches' | 'promotions' | 'stocktake' | 'movements';
 
 interface QuickMenuItem {
-  label: string;
+  label?: string;
   shortcut?: string;
   disabled?: boolean;
   divider?: boolean;
