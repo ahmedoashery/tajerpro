@@ -357,6 +357,19 @@ export function registerCommerceRoutes(
     }
   });
 
+  // Read-only preflight before switching a product to aggregate stock tracking.
+  app.get('/api/inventory/tracking-reconciliation', (req, res) => {
+    try {
+      if (!auth.checkActorPerm(req, res, 'edit_prices_stock')) return;
+      const productId = typeof req.query.productId === 'string' ? req.query.productId.trim() : undefined;
+      res.json(storeDb.previewAggregateTrackingTransition(productId || undefined));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'تعذر فحص مطابقة المخزون قبل التحويل',
+      });
+    }
+  });
+
   // Physical Inventory Stocktake Reconciliation
   app.post('/api/inventory/stocktake', (req, res) => {
     try {
