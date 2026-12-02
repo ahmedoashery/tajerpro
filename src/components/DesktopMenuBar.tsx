@@ -127,9 +127,7 @@ export function DesktopMenuBar({
 
         <span className="hidden lg:inline mx-1 h-4 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
 
-        <span className="font-display font-bold text-slate-900 dark:text-white px-1 sm:px-2 truncate">
-          تاجر برو — {storeName}
-        </span>
+
       </div>
 
       {/* Left Side (RTL end): Quick Desktop Actions */}
