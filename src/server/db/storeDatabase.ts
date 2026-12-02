@@ -5116,6 +5116,10 @@ export class StoreDatabase {
     return this.purchasesRepo.createPurchaseReturn(input);
   }
 
+  public previewAggregateTrackingTransition(productId?: string) {
+    return this.purchasesRepo.previewAggregateTrackingTransition(productId);
+  }
+
   public applyStocktake(
     input: Parameters<PurchasesAndStocktakeRepository['applyStocktake']>[0]
   ): { adjustedCount: number; updatedProducts: Product[]; movements: StockMovement[] } {
