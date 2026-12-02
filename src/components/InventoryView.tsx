@@ -1,7 +1,6 @@
 import {
   Activity,
   Barcode,
-  CalendarClock,
   ClipboardCheck,
   Copy,
   Edit3,
@@ -61,7 +60,7 @@ import { ViewCustomizerBar } from './ui/ViewCustomizerBar';
 
 const INVENTORY_SECTIONS: SectionDefinition[] = [
   { id: 'summary_strip', label: 'ملخص تقييم وحالة المخزون' },
-  { id: 'secondary_tools', label: 'أدوات الجرد والتشغيلات والعروض' },
+  { id: 'secondary_tools', label: 'أدوات إضافية' },
 ];
 
 interface InventoryViewProps {
@@ -356,31 +355,6 @@ export function InventoryView({
     });
   }, [batches]);
 
-  const nearestBatchByProduct = useMemo(() => {
-    const map = new Map<string, ProductBatch>();
-    for (const b of sortedBatches) {
-      if (b.qty > 0 && !map.has(b.productId)) {
-        map.set(b.productId, b);
-      }
-    }
-    return map;
-  }, [sortedBatches]);
-
-  const batchExpiryMetrics = useMemo(() => {
-    const nowMs = Date.now();
-    const soonThreshold = nowMs + 30 * 86400 * 1000;
-    let expired = 0;
-    let expiringSoon = 0;
-    for (const b of batches) {
-      if (b.qty <= 0 || !b.expiryDate) continue;
-      const ms = new Date(b.expiryDate).getTime();
-      if (Number.isNaN(ms)) continue;
-      if (ms < nowMs) expired += 1;
-      else if (ms <= soonThreshold) expiringSoon += 1;
-    }
-    return { expired, expiringSoon, urgentTotal: expired + expiringSoon };
-  }, [batches]);
-
   const activePromotionsCount = useMemo(
     () => promotions.filter((p) => p.active).length,
     [promotions]
@@ -578,32 +552,6 @@ export function InventoryView({
             <>
               <button
                 type="button"
-                onClick={() => setShowBatchesModal(true)}
-                className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
-              >
-                <CalendarClock
-                  className={`h-4 w-4 ${
-                    batchExpiryMetrics.expired > 0
-                      ? 'text-rose-600'
-                      : batchExpiryMetrics.expiringSoon > 0
-                        ? 'text-amber-600'
-                        : 'text-emerald-600'
-                  }`}
-                />
-                <span>التشغيلات والصلاحية (FEFO)</span>
-                {batchExpiryMetrics.urgentTotal > 0 && (
-                  <span
-                    className={`font-mono-num text-[11px] font-bold ${
-                      batchExpiryMetrics.expired > 0 ? 'text-rose-600' : 'text-amber-600'
-                    }`}
-                  >
-                    ({batchExpiryMetrics.urgentTotal})
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
                 onClick={() => setShowPromotionsModal(true)}
                 className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
               >
@@ -720,8 +668,6 @@ export function InventoryView({
                     : st === 'overstock'
                       ? 'text-sky-600 dark:text-sky-400'
                       : 'text-emerald-600 dark:text-emerald-400';
-              const nearestBatch = nearestBatchByProduct.get(p.id);
-
               return (
                 <div
                   key={p.id}
@@ -775,12 +721,6 @@ export function InventoryView({
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className={`font-semibold ${statusColor}`}>{statusText}</span>
-                    {nearestBatch && (
-                      <span className="font-mono-num text-[11px] text-slate-500">
-                        تشغيلة {nearestBatch.batchCode}
-                        {nearestBatch.expiryDate ? ` · صلاحية ${nearestBatch.expiryDate}` : ''}
-                      </span>
-                    )}
                   </div>
 
                   <div className="no-print flex flex-wrap items-center gap-1.5 pt-1">
@@ -962,9 +902,6 @@ export function InventoryView({
                         <div className="font-semibold text-slate-900 dark:text-white">{p.name}</div>
                         <div className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
                           {p.barcode} {p.attributeValue ? `· ${p.attributeValue}` : ''}
-                          {nearestBatchByProduct.get(p.id)?.expiryDate
-                            ? ` · صلاحية ${nearestBatchByProduct.get(p.id)?.expiryDate}`
-                            : ''}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{p.category}</td>
