@@ -153,4 +153,38 @@ describe('aggregate tracking reconciliation preview', () => {
     }
   });
 
+
+  it('allows zero-stock products with no cost layers and reconciled opening-stock products', () => {
+    const { db, repo } = createRepository();
+    try {
+      insertProduct(db, 'zero-stock-product', 0);
+      insertProduct(db, 'opening-stock-product', 7);
+      db.prepare(`
+        INSERT INTO inventory_cost_layers (
+          id, product_id, activity_id, source_type, source_id, source_line_id, batch_id,
+          received_at, sequence_no, original_qty, remaining_qty, unit_cost,
+          original_value, remaining_value, created_at
+        ) VALUES (
+          'opening-layer', 'opening-stock-product', 'grocery', 'legacy_opening',
+          'opening-stock-product', NULL, NULL, '2026-01-01T00:00:00.000Z', 0,
+          7, 7, 4, 28, 28, '2026-01-01T00:00:00.000Z'
+        )
+      `).run();
+
+      const zeroStock = repo.previewAggregateTrackingTransition('zero-stock-product');
+      assert.equal(zeroStock.items[0].status, 'eligible');
+      assert.equal(zeroStock.items[0].stockQty, 0);
+      assert.equal(zeroStock.items[0].costLayerQty, 0);
+
+      const openingStock = repo.previewAggregateTrackingTransition('opening-stock-product');
+      assert.equal(openingStock.items[0].status, 'eligible');
+      assert.equal(openingStock.items[0].stockQty, 7);
+      assert.equal(openingStock.items[0].batchQty, 0);
+      assert.equal(openingStock.items[0].costLayerQty, 7);
+      assert.equal(openingStock.items[0].costLayerValue, 28);
+    } finally {
+      db.close();
+    }
+  });
+
 });
