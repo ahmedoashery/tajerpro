@@ -3,9 +3,7 @@ import {
   ChevronDown,
   FileSpreadsheet,
   FolderKanban,
-  HelpCircle,
   Layers,
-  PlayCircle,
   Settings,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -15,7 +13,7 @@ import type { HelpModalTab } from './HelpCenterModal';
 import type { NavTabId } from './Sidebar';
 import { APP_THEMES, type AppThemeId } from '../utils/themes';
 
-export type QuickMenuKey = 'file' | 'coding' | 'operations' | 'reports' | 'settings' | 'help';
+export type QuickMenuKey = 'file' | 'registration' | 'reports' | 'coding' | 'settings';
 
 export type SettingsTargetTab =
   | 'store_activity'
@@ -36,6 +34,7 @@ interface QuickMenuItem {
   shortcut?: string;
   disabled?: boolean;
   divider?: boolean;
+  section?: string;
   onClick: () => void;
 }
 
@@ -105,10 +104,8 @@ export function SystemQuickMenuBar({
   const btnRefs = useRef<Record<QuickMenuKey, HTMLButtonElement | null>>({
     file: null,
     coding: null,
-    operations: null,
     reports: null,
     settings: null,
-    help: null,
   });
 
   const perms = getEffectivePermissions(currentUser, rolePermissions);
@@ -172,154 +169,33 @@ export function SystemQuickMenuBar({
       label: 'ملف',
       icon: FolderKanban,
       items: [
-        {
-          label: 'ملخص المحل اليومي (الرئيسية)',
-          shortcut: 'Alt+1',
-          onClick: () => onOpenTab('dashboard'),
-        },
-        {
-          label: 'فتح تبويب كاشير جديد (موازي)',
-          shortcut: 'Ctrl+Shift+N',
-          disabled: !perms.pos_sell,
-          onClick: () => onOpenTab('pos', { forceNew: true }),
-        },
-        {
-          label: 'تبديل الموظف (PIN)',
-          shortcut: 'Ctrl+U',
-          divider: true,
-          onClick: onOpenUserSwitch,
-        },
-        {
-          label: 'قفل الشاشة (تسجيل الخروج)',
-          onClick: onLockScreen,
-        },
-        {
-          label: 'طباعة الشاشة الحالية',
-          shortcut: 'Ctrl+P',
-          divider: true,
-          onClick: onPrintCurrent,
-        },
-        {
-          label: 'تصدير نسخة احتياطية كاملة (JSON)',
-          disabled: !perms.manage_data_xlsx,
-          onClick: onDownloadBackup,
-        },
-        {
-          label: 'إغلاق التبويبات غير المثبتة',
-          divider: true,
-          onClick: onCloseUnpinnedTabs,
-        },
+        { label: 'الرئيسية وملخص النشاط', shortcut: 'Alt+1', onClick: () => onOpenTab('dashboard') },
+        { label: 'فتح كاشير جديد', shortcut: 'Ctrl+Shift+N', disabled: !perms.pos_sell, onClick: () => onOpenTab('pos', { forceNew: true }) },
+        { label: 'تبديل المستخدم', shortcut: 'Ctrl+U', divider: true, onClick: onOpenUserSwitch },
+        { label: 'قفل الشاشة / تسجيل الخروج', onClick: onLockScreen },
+        { label: 'طباعة الشاشة الحالية', shortcut: 'Ctrl+P', divider: true, onClick: onPrintCurrent },
+        { label: 'نسخة احتياطية للبيانات', disabled: !perms.manage_data_xlsx, onClick: onDownloadBackup },
+        { label: 'إغلاق التبويبات غير المثبتة', divider: true, onClick: onCloseUnpinnedTabs },
       ],
     },
     {
-      key: 'coding',
-      label: 'تكويد',
+      key: 'registration',
+      label: 'تسجيل',
       icon: Layers,
       items: [
-        {
-          label: 'تكويد صنف جديد (المخزون والأسعار)',
-          disabled: !perms.edit_prices_stock,
-          onClick: () => onOpenInventoryModal('add_product'),
-        },
-        {
-          label: 'دليل الأصناف والأسعار والمخزون',
-          shortcut: 'Alt+3',
-          onClick: () => onOpenTab('inventory'),
-        },
-        {
-          label: 'تكويد التشغيلات وتواريخ الصلاحية (FEFO)',
-          onClick: () => onOpenInventoryModal('batches'),
-        },
-        {
-          label: 'تكويد العروض الترويجية والخصومات',
-          onClick: () => onOpenInventoryModal('promotions'),
-        },
-        {
-          label: 'تكويد العملاء والحد الائتماني',
-          shortcut: 'Alt+6',
-          divider: true,
-          disabled: !perms.manage_partners,
-          onClick: () => onOpenPartnersTab('customers'),
-        },
-        {
-          label: 'تكويد الموردين وجهات التوريد',
-          disabled: !perms.manage_partners,
-          onClick: () => onOpenPartnersTab('suppliers'),
-        },
-        {
-          label: 'تكويد الخزائن وحسابات الدفع',
-          divider: true,
-          disabled: !canSettingsOrData,
-          onClick: () => onOpenSettingsTab('treasuries'),
-        },
-        {
-          label: 'تكويد الشركاء ورأس المال وحصص الأرباح',
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('equity_partners'),
-        },
-      ],
-    },
-    {
-      key: 'operations',
-      label: 'عمليات',
-      icon: PlayCircle,
-      items: [
-        {
-          label: 'شاشة نقطة البيع (الكاشير)',
-          shortcut: 'F2',
-          disabled: !perms.pos_sell,
-          onClick: () => onOpenTab('pos'),
-        },
-        {
-          label: 'فاتورة مبيعات مكتبية (جدول الأصناف)',
-          shortcut: 'F3',
-          disabled: !perms.pos_sell,
-          onClick: () => onOpenTab('sales_invoice'),
-        },
-        {
-          label: 'عروض الأسعار والفواتير المبدئية',
-          disabled: !perms.pos_sell,
-          onClick: () => (onOpenQuotations ? onOpenQuotations() : onOpenTab('sales_invoice')),
-        },
-        {
-          label: 'إدارة الفواتير والمرتجعات والاستبدال',
-          shortcut: 'Alt+4',
-          onClick: () => onOpenTab('invoices'),
-        },
-        {
-          label: 'المشتريات وفواتير التوريد',
-          shortcut: 'Alt+8',
-          divider: true,
-          disabled: !perms.manage_purchases,
-          onClick: () => onOpenTab('purchases'),
-        },
-        {
-          label: 'جرد المخزون الفعلي وتسوية الأرصدة',
-          disabled: !perms.edit_prices_stock,
-          onClick: () => onOpenInventoryModal('stocktake'),
-        },
-        {
-          label: 'سجل حركة الأصناف التفصيلي',
-          onClick: () => onOpenInventoryModal('movements'),
-        },
-        {
-          label: 'المصروفات والنثريات والخزينة',
-          shortcut: 'Alt+9',
-          divider: true,
-          disabled: !perms.manage_expenses,
-          onClick: () => onOpenTab('expenses'),
-        },
-        {
-          label: 'التحصيلات وسداد الموردين والمدفوعات',
-          disabled: !perms.manage_partners,
-          onClick: () => onOpenPartnersTab('epayments'),
-        },
-        {
-          label: 'تقفيل الوردية وجرد الدرج (Z-Report)',
-          divider: true,
-          disabled: !perms.pos_sell,
-          onClick: onOpenShiftClosing,
-        },
+        { section: 'المخازن' },
+        { label: 'بيع سريع (الكاشير)', shortcut: 'F2', disabled: !perms.pos_sell, onClick: () => onOpenTab('pos') },
+        { label: 'فاتورة بيع', shortcut: 'F3', disabled: !perms.pos_sell, onClick: () => onOpenTab('sales_invoice') },
+        { label: 'مرتجع بيع', disabled: !perms.invoice_return, onClick: () => onOpenTab('invoices') },
+        { label: 'شراء', disabled: !perms.manage_purchases, onClick: () => onOpenTab('purchases') },
+        { label: 'مرتجع شراء', disabled: !perms.manage_purchases, onClick: () => onOpenTab('purchases') },
+        { label: 'تحويل بين مخازن (يحتاج ربط شاشة التحويل)', disabled: true, onClick: () => undefined },
+        { label: 'محضر جرد', disabled: !perms.edit_prices_stock, onClick: () => onOpenInventoryModal('stocktake') },
+        { label: 'تسوية أصناف بالإضافة / بالخصم (تحتاج شاشة التسوية)', disabled: true, onClick: () => undefined },
+        { section: 'النقدية', divider: true },
+        { label: 'قبض / تحصيل', disabled: !perms.manage_partners, onClick: () => onOpenPartnersTab('epayments') },
+        { label: 'صرف / مصروف', disabled: !perms.manage_expenses, onClick: () => onOpenTab('expenses') },
+        { label: 'تحويل نقدية بين خزائن (يحتاج ربط شاشة التحويل)', disabled: true, onClick: () => undefined },
       ],
     },
     {
@@ -327,69 +203,30 @@ export function SystemQuickMenuBar({
       label: 'تقارير',
       icon: FileSpreadsheet,
       items: [
-        {
-          label: 'ملخص صاحب العمل الشامل',
-          shortcut: 'Alt+5',
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('executive_overview'),
-        },
-        {
-          label: 'قائمة الأرباح والخسائر التفصيلية (P&L)',
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('profit_loss'),
-        },
-        {
-          label: 'محاكاة الأرباح والتكاليف (What-If)',
-          disabled: !perms.view_reports || !perms.view_profits_costs,
-          onClick: () => onOpenReportsTab('what_if_analysis'),
-        },
-        {
-          label: 'حصص الشركاء وتوزيعات الأرباح',
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('equity_partners'),
-        },
-        {
-          label: 'المبيعات اليومية والشهرية والسنوية',
-          divider: true,
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('sales_profit'),
-        },
-        {
-          label: 'أرباح الأصناف بالتكلفة التاريخية',
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('product_profit'),
-        },
-        {
-          label: 'الأصناف الراكدة ومعدل دوران المخزون',
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('slow_moving'),
-        },
-        {
-          label: 'تقرير جرد وحالة المخزون',
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('inventory_health'),
-        },
-        {
-          label: 'استعلام الأصناف والأسعار والبيانات التفصيلية',
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('item_inquiry'),
-        },
-        {
-          label: 'المركز المالي والخزائن والذمم',
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('financial_summary'),
-        },
-        {
-          label: 'منشئ التقارير المخصصة',
-          divider: true,
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('custom_report'),
-        },
-        {
-          label: 'جدولة التقارير اليومية والأسبوعية',
-          disabled: !perms.view_reports,
-          onClick: () => onOpenReportsTab('scheduled_reports'),
-        },
+        { label: 'نظرة عامة على النشاط', shortcut: 'Alt+5', disabled: !perms.view_reports, onClick: () => onOpenReportsTab('executive_overview') },
+        { label: 'الأرباح والخسائر', disabled: !perms.view_reports, onClick: () => onOpenReportsTab('profit_loss') },
+        { label: 'المبيعات والأرباح', divider: true, disabled: !perms.view_reports, onClick: () => onOpenReportsTab('sales_profit') },
+        { label: 'أرباح الأصناف', disabled: !perms.view_reports, onClick: () => onOpenReportsTab('product_profit') },
+        { label: 'المشتريات', disabled: !perms.view_reports, onClick: () => onOpenReportsTab('financial_summary') },
+        { label: 'استعلام صنف وجرد المخزون', divider: true, disabled: !perms.view_reports, onClick: () => onOpenReportsTab('item_inquiry') },
+        { label: 'حالة المخزون وتقييمه', disabled: !perms.view_reports, onClick: () => onOpenReportsTab('inventory_health') },
+        { label: 'كشف حساب الشركاء', divider: true, disabled: !perms.view_reports, onClick: () => onOpenReportsTab('equity_partners') },
+        { label: 'التقارير المخصصة والمجدولة', disabled: !perms.view_reports, onClick: () => onOpenReportsTab('custom_report') },
+      ],
+    },
+    {
+      key: 'coding',
+      label: 'تكويد',
+      icon: Layers,
+      items: [
+        { label: 'مخزن', onClick: () => onOpenTab('inventory') },
+        { label: 'صنف', divider: true, disabled: !perms.edit_prices_stock, onClick: () => onOpenInventoryModal('add_product') },
+        { label: 'خزينة (نقدية / بنك / محفظة)', divider: true, disabled: !canSettingsOrData, onClick: () => onOpenSettingsTab('treasuries') },
+        { section: 'الحسابات' },
+        { label: 'العملاء', disabled: !perms.manage_partners, onClick: () => onOpenPartnersTab('customers') },
+        { label: 'الموردون', disabled: !perms.manage_partners, onClick: () => onOpenPartnersTab('suppliers') },
+        { label: 'الشركاء والمستثمرون', disabled: !perms.view_reports, onClick: () => onOpenReportsTab('equity_partners') },
+        { label: 'مصروف', divider: true, disabled: !perms.manage_expenses, onClick: () => onOpenTab('expenses') },
       ],
     },
     {
@@ -397,103 +234,24 @@ export function SystemQuickMenuBar({
       label: 'إعدادات',
       icon: Settings,
       items: [
-        {
-          label: 'بيانات المحل وترويسة الطباعة',
-          disabled: !perms.manage_settings,
-          onClick: onOpenStoreProfile,
-        },
-        {
-          label: 'النشاط التجاري والبيانات العامة',
-          disabled: !canSettingsOrData,
-          onClick: () => onOpenSettingsTab('store_activity'),
-        },
-        {
-          label: 'المظهر والثيمات ووضوح الخطوط',
-          disabled: !canSettingsOrData,
-          onClick: () => onOpenSettingsTab('appearance'),
-        },
-        {
-          label: 'سياسات الكاشير ونقاط الولاء',
-          disabled: !canSettingsOrData,
-          onClick: () => onOpenSettingsTab('pos_policies'),
-        },
-        {
-          label: 'قوالب الطباعة والتقارير (A4 / 80mm)',
-          disabled: !canSettingsOrData,
-          onClick: () => onOpenSettingsTab('templates'),
-        },
-        {
-          label: 'بوابات الدفع وعمولات البطاقات',
-          disabled: !canSettingsOrData,
-          onClick: () => onOpenSettingsTab('payments'),
-        },
-        {
-          label: 'استيراد وتصدير Excel الشامل',
-          shortcut: 'Alt+0',
-          disabled: !canSettingsOrData,
-          onClick: () => onOpenSettingsTab('data_xlsx'),
-        },
-        {
-          label: 'إدارة الصلاحيات والمستخدمين والترخيص',
-          shortcut: 'Alt+7',
-          divider: true,
-          disabled: !perms.manage_security_rbac,
-          onClick: () => onOpenTab('security_license'),
-        },
-        {
-          label: 'إعدادات الخادم وقواعد البيانات (SQLite / MySQL)',
-          onClick: onOpenServerConfig,
-        },
-        ...(onOpenSetupWizard
-          ? [
-              {
-                label: 'مسح البيانات أو بدء إعداد نسخة جديدة',
-                divider: true,
-                disabled: !perms.manage_security_rbac,
-                onClick: () => onOpenSetupWizard('new_instance_setup'),
-              },
-            ]
-          : []),
-      ],
-    },
-    {
-      key: 'help',
-      label: 'مساعدة',
-      icon: HelpCircle,
-      items: [
-        {
-          label: 'دليل استخدام النظام وخريطة العمل',
-          onClick: () => onOpenHelp('guide'),
-        },
-        {
-          label: 'اختصارات لوحة المفاتيح السريعة',
-          onClick: () => onOpenHelp('shortcuts'),
-        },
-        {
-          label: 'البحث الشامل والأوامر السريعة',
-          shortcut: 'Ctrl+K',
-          divider: true,
-          onClick: onOpenCommandPalette,
-        },
-        {
-          label: sidebarVisible ? 'إخفاء الشريط الجانبي' : 'إظهار الشريط الجانبي',
-          shortcut: 'Ctrl+B',
-          onClick: onToggleSidebar,
-        },
-        {
-          label: darkMode ? 'التبديل للوضع الفاتح' : 'التبديل للوضع الداكن',
-          onClick: onToggleDark,
-        },
-        ...APP_THEMES.map((t, idx) => ({
-          label: `${appTheme === t.id ? '✓ ' : ''}ثيم: ${t.shortNameAr}`,
-          divider: idx === 0,
-          onClick: () => onSelectTheme(t.id),
-        })),
-        {
-          label: 'حول تاجر برو ومعلومات الترخيص',
-          divider: true,
-          onClick: () => onOpenHelp('about'),
-        },
+        { label: 'بيانات النشاط وبيانات الطباعة', disabled: !perms.manage_settings, onClick: onOpenStoreProfile },
+        { label: 'النشاط التجاري والبيانات العامة', disabled: !canSettingsOrData, onClick: () => onOpenSettingsTab('store_activity') },
+        { label: 'المظهر والثيمات والخطوط', divider: true, disabled: !canSettingsOrData, onClick: () => onOpenSettingsTab('appearance') },
+        { label: 'سياسات التشغيل والكاشير', disabled: !canSettingsOrData, onClick: () => onOpenSettingsTab('pos_policies') },
+        { label: 'الخزائن ووسائل الدفع', divider: true, disabled: !canSettingsOrData, onClick: () => onOpenSettingsTab('treasuries') },
+        { label: 'قوالب الطباعة', disabled: !canSettingsOrData, onClick: () => onOpenSettingsTab('templates') },
+        { label: 'استيراد وتصدير Excel', divider: true, disabled: !canSettingsOrData, onClick: () => onOpenSettingsTab('data_xlsx') },
+        { label: 'المستخدمون والصلاحيات', disabled: !perms.manage_security_rbac, onClick: () => onOpenTab('security_license') },
+        { label: 'الخادم وقواعد البيانات', disabled: !perms.manage_security_rbac, onClick: onOpenServerConfig },
+        { label: 'مسح البيانات / إعداد نسخة جديدة', divider: true, disabled: !perms.manage_security_rbac, onClick: () => onOpenSetupWizard?.('new_instance_setup') },
+        { section: 'المساعدة والمظهر', divider: true },
+        { label: 'دليل استخدام النظام', onClick: () => onOpenHelp('guide') },
+        { label: 'اختصارات لوحة المفاتيح', onClick: () => onOpenHelp('shortcuts') },
+        { label: 'البحث الشامل والأوامر السريعة', shortcut: 'Ctrl+K', onClick: onOpenCommandPalette },
+        { label: sidebarVisible ? 'إخفاء الشريط الجانبي' : 'إظهار الشريط الجانبي', shortcut: 'Ctrl+B', onClick: onToggleSidebar },
+        { label: darkMode ? 'التبديل للوضع الفاتح' : 'التبديل للوضع الداكن', onClick: onToggleDark },
+        ...APP_THEMES.map((theme, index) => ({ label: `${appTheme === theme.id ? '✓ ' : ''}ثيم: ${theme.shortNameAr}`, divider: index === 0, onClick: () => onSelectTheme(theme.id) })),
+        { label: 'حول تاجر برو ومعلومات الترخيص', divider: true, onClick: () => onOpenHelp('about') },
       ],
     },
   ];
@@ -566,7 +324,8 @@ export function SystemQuickMenuBar({
           {activeMenuObj.items.map((item, idx) => (
             <div key={idx}>
               {item.divider && <div className="my-1 border-t border-slate-100 dark:border-slate-800" />}
-              <button
+              {item.section && <div className="px-3.5 pt-2 pb-1 text-[10px] font-bold tracking-wide text-emerald-700 dark:text-emerald-400">{item.section}</div>}
+              {item.label && <button
                 type="button"
                 role="menuitem"
                 disabled={item.disabled}
@@ -579,7 +338,7 @@ export function SystemQuickMenuBar({
                     {item.shortcut}
                   </span>
                 )}
-              </button>
+              </button>}
             </div>
           ))}
         </div>
