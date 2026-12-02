@@ -60,7 +60,6 @@ interface DesktopMenuBarProps {
 }
 
 export function DesktopMenuBar({
-  storeName,
   sidebarVisible,
   darkMode,
   appTheme,
