@@ -1172,7 +1172,7 @@ export class PurchasesAndStocktakeRepository {
         COALESCE(c.layer_value, 0) AS layer_value,
         COALESCE(c.layer_count, 0) AS layer_count,
         COALESCE(c.invalid_layer_count, 0) AS invalid_layer_count,
-        COALESCE(c.value_mismatch_count, 0) AS value_mismatch_count,
+        COALESCE(c.zero_value_layer_count, 0) AS zero_value_layer_count,
         COALESCE(i.open_issue_count, 0) AS open_issue_count,
         COALESCE(a.allocation_count, 0) AS allocation_count,
         COALESCE(a.orphan_allocation_count, 0) AS orphan_allocation_count,
@@ -1190,7 +1190,7 @@ export class PurchasesAndStocktakeRepository {
           SUM(remaining_value) AS layer_value,
           COUNT(*) AS layer_count,
           SUM(CASE WHEN remaining_qty < -0.0000001 OR remaining_value < -0.0001 OR unit_cost < 0 THEN 1 ELSE 0 END) AS invalid_layer_count,
-          SUM(CASE WHEN ABS(remaining_value - (remaining_qty * unit_cost)) > 0.02 THEN 1 ELSE 0 END) AS value_mismatch_count
+          SUM(CASE WHEN remaining_qty > 0.0001 AND remaining_value <= 0.0001 THEN 1 ELSE 0 END) AS zero_value_layer_count
         FROM inventory_cost_layers GROUP BY product_id
       ) c ON c.product_id = p.id
       LEFT JOIN (
@@ -1257,8 +1257,8 @@ export class PurchasesAndStocktakeRepository {
       if (costLayerQty > stockQty + 0.0001) {
         review('إجمالي كميات طبقات التكلفة أكبر من رصيد الصنف ويحتاج إلى مطابقة.');
       }
-      if (Number(row.value_mismatch_count || 0) > 0) {
-        review('توجد طبقات لا تتطابق قيمتها المتبقية مع الكمية والتكلفة المسجلتين.');
+      if (Number(row.zero_value_layer_count || 0) > 0) {
+        review('توجد كميات متبقية في طبقات تكلفة دون قيمة تكلفة موجبة موثقة.');
       }
       if (Number(row.orphan_allocation_count || 0) > 0) {
         block('توجد تخصيصات تشغيلات تاريخية تشير إلى تشغيلات غير موجودة.');
