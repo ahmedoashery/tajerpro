@@ -99,17 +99,17 @@ describe('aggregate tracking reconciliation preview', () => {
     }
   });
 
-  it('reports layer quantity or value inconsistencies for manual review', () => {
+  it('reports remaining stock without a positive cost value for manual review', () => {
     const { db, repo } = createRepository();
     try {
       insertProduct(db, 'review-product', 5);
       insertCostLayer(db, 'review-layer', 'review-product', 5, 5);
-      db.prepare('UPDATE inventory_cost_layers SET remaining_value = 20 WHERE id = ?').run('review-layer');
+      db.prepare('UPDATE inventory_cost_layers SET remaining_value = 0 WHERE id = ?').run('review-layer');
 
       const result = repo.previewAggregateTrackingTransition('review-product');
       assert.equal(result.summary.needsReview, 1);
       assert.equal(result.items[0].status, 'needs_review');
-      assert.ok(result.items[0].reasons.some((reason) => reason.includes('لا تتطابق قيمتها')));
+      assert.ok(result.items[0].reasons.some((reason) => reason.includes('دون قيمة تكلفة موجبة')));
     } finally {
       db.close();
     }
