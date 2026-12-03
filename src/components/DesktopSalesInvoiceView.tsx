@@ -84,17 +84,20 @@ interface DesktopSalesInvoiceViewProps {
   promotions?: StorePromotion[];
   quotations?: SalesQuotation[];
   requestedMode?: { mode: 'editor' | 'quotations'; seq: number } | null;
+  requestedEditInvoice?: { invoice: Invoice; seq: number } | null;
   activeActivity: StoreActivityProfile;
   settings: StoreSettings;
   paymentConfig: PaymentGatewayConfig;
   currentUser: StaffUser;
   canViewCosts?: boolean;
+  canManageSettings?: boolean;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
   onCheckoutSuccess: (invoice: Invoice, isEdit?: boolean) => void;
   onNotifyError?: (msg: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onEntityCreated?: (msg: string) => void;
   onQuotationMutated?: (msg: string) => void;
+  onSettingsUpdated?: () => void;
 }
 
 interface InvoiceGridRow {
@@ -316,19 +319,27 @@ export function DesktopSalesInvoiceView({
   promotions = [],
   quotations = [],
   requestedMode = null,
+  requestedEditInvoice = null,
   activeActivity,
   settings,
   paymentConfig,
   currentUser,
   canViewCosts = false,
+  canManageSettings = false,
   apiFetch,
   onCheckoutSuccess,
   onNotifyError,
   onDirtyChange,
   onEntityCreated,
   onQuotationMutated,
+  onSettingsUpdated,
 }: DesktopSalesInvoiceViewProps) {
   const { printDocument, openPrintPreview } = usePrint();
+  const [allowDuplicateItems, setAllowDuplicateItems] = useState<boolean>(
+    Boolean(settings.allowDuplicateInvoiceItems)
+  );
+  const [savingDupSetting, setSavingDupSetting] = useState(false);
+  const lastHandledEditSeqRef = useRef<number>(0);
   const [displayPrefs, setDisplayPrefs] = useState<SalesInvoiceDisplayPrefs>(loadDisplayPrefs);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [resizingCol, setResizingCol] = useState<InvoiceColumnKey | null>(null);
@@ -453,10 +464,45 @@ export function DesktopSalesInvoiceView({
   }, [infoMsg]);
 
   useEffect(() => {
+    setAllowDuplicateItems(Boolean(settings.allowDuplicateInvoiceItems));
+  }, [settings.allowDuplicateInvoiceItems]);
+
+  useEffect(() => {
     if (requestedMode) {
       setViewMode(requestedMode.mode);
     }
   }, [requestedMode]);
+
+  useEffect(() => {
+    if (!requestedEditInvoice) return;
+    if (requestedEditInvoice.seq === lastHandledEditSeqRef.current) return;
+    lastHandledEditSeqRef.current = requestedEditInvoice.seq;
+    setViewMode('editor');
+    handleStartEditBrowsedInvoice(requestedEditInvoice.invoice);
+  }, [requestedEditInvoice]);
+
+  const handleToggleAllowDuplicateItems = async (nextVal: boolean) => {
+    setAllowDuplicateItems(nextVal);
+    if (canManageSettings) {
+      setSavingDupSetting(true);
+      try {
+        await apiFetch('/api/settings', {
+          method: 'POST',
+          body: JSON.stringify({ allowDuplicateInvoiceItems: nextVal }),
+        });
+        onSettingsUpdated?.();
+      } catch {
+        // local session preference still applies if settings persistence fails
+      } finally {
+        setSavingDupSetting(false);
+      }
+    }
+    setInfoMsg(
+      nextVal
+        ? 'تم تفعيل تكرار نفس الصنف كسطور مستقلة داخل الفاتورة.'
+        : 'تم تفعيل دمج الكمية تلقائياً عند اختيار صنف مكرر داخل الفاتورة.'
+    );
+  };
 
   const activeQuotationsCount = useMemo(
     () => quotations.filter((q) => q.status === 'active').length,
@@ -910,12 +956,39 @@ export function DesktopSalesInvoiceView({
     setErrMsg(null);
     setInfoMsg(null);
     const prod = productById.get(newProductId);
+    if (!prod) {
+      setRows((prev) =>
+        prev.map((r) =>
+          r.rowId === rowId ? { ...r, productId: '', unitSalePrice: 0, discountAmount: 0 } : r
+        )
+      );
+      return;
+    }
+
+    let mergedExisting = false;
     setRows((prev) => {
+      const targetRow = prev.find((r) => r.rowId === rowId);
+      if (!allowDuplicateItems) {
+        const existingIdx = prev.findIndex((r) => r.productId === prod.id && r.rowId !== rowId);
+        if (existingIdx >= 0) {
+          mergedExisting = true;
+          const addQty = targetRow && targetRow.quantity > 0 ? targetRow.quantity : 1;
+          const nextRows = prev
+            .map((r, i) =>
+              i === existingIdx
+                ? { ...r, quantity: Number((r.quantity + addQty).toFixed(3)) }
+                : r
+            )
+            .filter((r) => r.rowId !== rowId);
+          if (nextRows.length === 0 || nextRows[nextRows.length - 1]?.productId) {
+            return [...nextRows, makeEmptyRow(defaultTier)];
+          }
+          return nextRows;
+        }
+      }
+
       const updated = prev.map((r) => {
         if (r.rowId !== rowId) return r;
-        if (!prod) {
-          return { ...r, productId: '', unitSalePrice: 0, discountAmount: 0 };
-        }
         const tier: PriceTier = r.priceTier === 'custom' ? defaultTier : r.priceTier;
         const unitSalePrice = resolveTierUnitPrice(prod, tier);
         return {
@@ -935,6 +1008,10 @@ export function DesktopSalesInvoiceView({
       }
       return updated;
     });
+
+    if (mergedExisting) {
+      setInfoMsg(`الصنف "${prod.name}" موجود بالفعل وتمت زيادة كميته (فعّل التكرار لإدراج سطر مستقل).`);
+    }
   };
 
   const handleRowTierChange = (rowId: string, tier: PriceTier) => {
@@ -1092,8 +1169,8 @@ export function DesktopSalesInvoiceView({
 
     const addQty = scaleMatch ? scaleMatch.quantity : 1;
     setRows((prev) => {
-      // 1) If already present and not scale-weighted, increment qty
-      if (!scaleMatch) {
+      // 1) If duplicate items are disabled and already present (and not scale-weighted), increment qty
+      if (!scaleMatch && !allowDuplicateItems) {
         const idx = prev.findIndex((r) => r.productId === matchedProd.id);
         if (idx >= 0) {
           return prev.map((r, i) =>
@@ -1909,6 +1986,18 @@ export function DesktopSalesInvoiceView({
                   </label>
                 ))}
               </div>
+              <div className="border-t border-slate-200 pt-2 dark:border-slate-800">
+                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-slate-800 hover:bg-white dark:text-slate-100 dark:hover:bg-slate-800/70">
+                  <span className="font-semibold">تكرار الصنف في سطور مستقلة</span>
+                  <input
+                    type="checkbox"
+                    disabled={savingDupSetting}
+                    checked={allowDuplicateItems}
+                    onChange={(e) => void handleToggleAllowDuplicateItems(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-emerald-600"
+                  />
+                </label>
+              </div>
             </div>
 
             {/* 2. Invoice Sections Show / Hide */}
@@ -2681,6 +2770,20 @@ export function DesktopSalesInvoiceView({
                 </button>
               </>
             )}
+
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              title="عند التفعيل يُضاف الصنف المكرر كسطر مستقل بسعر أو خصم مختلف بدلاً من دمج الكمية"
+            >
+              <input
+                type="checkbox"
+                disabled={savingDupSetting}
+                checked={allowDuplicateItems}
+                onChange={(e) => void handleToggleAllowDuplicateItems(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-emerald-600"
+              />
+              <span>تكرار الصنف</span>
+            </label>
           </div>
 
           {/* Bulk Price Tier Selector: Apply to Selected OR All */}
@@ -3791,9 +3894,10 @@ export function DesktopSalesInvoiceView({
               },
               {
                 id: 'dup-row',
-                label: 'تكرار هذا السطر',
+                label: 'تكرار الصنف كسطر مستقل (سعر/خصم مختلف)',
                 icon: <Copy className="h-3.5 w-3.5" />,
-                disabled: !hasProd,
+                disabled: !hasProd || !allowDuplicateItems,
+                hint: !allowDuplicateItems ? 'فعّل تكرار الصنف' : undefined,
                 onClick: () => handleDuplicateRow(target),
               },
               {

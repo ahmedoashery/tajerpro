@@ -1,11 +1,16 @@
-import { Fragment, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Columns3, Package, Search, X } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Copy, Eye, Package, Search, X } from 'lucide-react';
+import { useDataTablePrefs, type DataTableColumnSpec } from '../../hooks/useDataTablePrefs';
 import type { Product } from '../../shared/types';
 import { formatEGP, formatNum } from '../../utils/formatters';
+import { DataTableCustomizer } from '../ui/DataTableCustomizer';
+import { ResizableColumnTh } from '../ui/ExcelColumnFilter';
+import { RowContextMenu, type RowContextMenuState } from '../ui/RowContextMenu';
 
 interface ItemInquiryTabProps {
   products: Product[];
   canViewProfits: boolean;
+  requestedSearch?: { query: string; seq: number } | null;
 }
 
 type ColumnKey =
@@ -28,34 +33,47 @@ const COLUMN_DEFS: Array<{ key: ColumnKey; label: string; private?: boolean }> =
   { key: 'currentCostPrice', label: 'التكلفة', private: true },
 ];
 
-const STORAGE_KEY = 'tajirpro_item_inquiry_columns_v1';
 const DEFAULT_COLUMNS: ColumnKey[] = [
   'sku', 'barcode', 'category', 'unit', 'stockQty', 'currentSalePrice', 'wholesalePrice',
 ];
 
-export function ItemInquiryTab({ products, canViewProfits }: ItemInquiryTabProps) {
+export function ItemInquiryTab({ products, canViewProfits, requestedSearch }: ItemInquiryTabProps) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
-  const [columnsOpen, setColumnsOpen] = useState(false);
-  const [visibleColumns, setVisibleColumns] = useState<ColumnKey[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      const parsed: unknown = raw ? JSON.parse(raw) : null;
-      if (Array.isArray(parsed)) {
-        return parsed.filter((key): key is ColumnKey =>
-          COLUMN_DEFS.some((column) => column.key === key)
-        );
-      }
-    } catch {
-      // Use safe defaults when browser storage is unavailable or invalid.
-    }
-    return DEFAULT_COLUMNS;
-  });
+  const [contextMenu, setContextMenu] = useState<RowContextMenuState<Product> | null>(null);
   const [sort, setSort] = useState<{ key: ColumnKey | 'name'; direction: 'asc' | 'desc' }>({
     key: 'name',
     direction: 'asc',
   });
+
+  useEffect(() => {
+    if (requestedSearch?.seq && requestedSearch.query) {
+      setSearch(requestedSearch.query);
+      setCategory('all');
+    }
+  }, [requestedSearch]);
+
+  const availableDefs = useMemo(
+    () => COLUMN_DEFS.filter((column) => !column.private || canViewProfits),
+    [canViewProfits]
+  );
+
+  const tableSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'name', label: 'الصنف', locked: true, minWidth: 180 },
+      ...availableDefs.map((col) => ({
+        key: col.key,
+        label: col.label,
+        defaultVisible: DEFAULT_COLUMNS.includes(col.key),
+        minWidth: 96,
+      })),
+      { key: 'details', label: 'التفاصيل', locked: true, minWidth: 84 },
+    ],
+    [availableDefs]
+  );
+
+  const tablePrefs = useDataTablePrefs('report_item_inquiry', tableSpecs);
 
   const categories = useMemo(
     () => [...new Set(products.map((product) => product.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar')),
@@ -78,22 +96,13 @@ export function ItemInquiryTab({ products, canViewProfits }: ItemInquiryTabProps
       });
   }, [products, category, search, sort]);
 
-  const toggleColumn = (key: ColumnKey) => {
-    setVisibleColumns((current) => {
-      const next = current.includes(key) ? current.filter((item) => item !== key) : [...current, key];
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* storage is optional */ }
-      return next;
-    });
-  };
   const toggleSort = (key: ColumnKey | 'name') => {
     setSort((current) => ({
       key,
       direction: current.key === key && current.direction === 'asc' ? 'desc' : 'asc',
     }));
   };
-  const visibleDefs = COLUMN_DEFS.filter((column) =>
-    visibleColumns.includes(column.key) && (!column.private || canViewProfits)
-  );
+  const visibleDefs = availableDefs.filter((column) => tablePrefs.isVisible(column.key));
 
   const renderValue = (product: Product, key: ColumnKey) => {
     const value = product[key];
@@ -135,30 +144,11 @@ export function ItemInquiryTab({ products, canViewProfits }: ItemInquiryTabProps
           </div>
           <div className="flex items-center justify-between gap-3">
             <span className="text-xs text-slate-500 dark:text-slate-400">{formatNum(filteredProducts.length)} صنف</span>
-            <div className="relative">
-              <button type="button" onClick={() => setColumnsOpen((open) => !open)}
-                aria-expanded={columnsOpen}
-                className="flex min-h-[38px] items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
-                <Columns3 className="h-4 w-4" /> تخصيص الحقول
-                {columnsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-              </button>
-              {columnsOpen && (
-                <div className="absolute left-0 z-30 mt-2 max-h-80 w-60 overflow-auto rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
-                  <div className="mb-2 text-xs font-bold text-slate-700 dark:text-slate-200">إظهار أو إخفاء الحقول</div>
-                  {COLUMN_DEFS.filter((column) => !column.private || canViewProfits).map((column) => (
-                    <label key={column.key} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-xs text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800">
-                      <input type="checkbox" checked={visibleColumns.includes(column.key)}
-                        onChange={() => toggleColumn(column.key)} className="accent-emerald-600" />
-                      {column.label}
-                    </label>
-                  ))}
-                  <button type="button" onClick={() => {
-                    setVisibleColumns(DEFAULT_COLUMNS);
-                    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_COLUMNS)); } catch { /* optional */ }
-                  }} className="mt-2 w-full rounded-md border border-slate-200 px-2 py-2 text-xs font-semibold dark:border-slate-700">استعادة الافتراضي</button>
-                </div>
-              )}
-            </div>
+            <DataTableCustomizer
+              controller={tablePrefs}
+              compact
+              title="تخصيص حقول وأعمدة الاستعلام"
+            />
           </div>
         </div>
       </div>
@@ -168,36 +158,60 @@ export function ItemInquiryTab({ products, canViewProfits }: ItemInquiryTabProps
           <table className="w-full min-w-[980px] text-right text-xs sm:text-sm">
             <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
               <tr>
-                <th className="sticky right-0 z-20 bg-slate-50 px-3 py-3 dark:bg-slate-950">
+                <ResizableColumnTh
+                  width={tablePrefs.getWidth('name')}
+                  minWidth={180}
+                  onWidthChange={(w) => tablePrefs.setWidth('name', w)}
+                  className="sticky right-0 z-20 bg-slate-50 px-3 py-3 dark:bg-slate-950"
+                >
                   <button type="button" onClick={() => toggleSort('name')} className="flex items-center gap-1">الصنف {sort.key === 'name' && (sort.direction === 'asc' ? '↑' : '↓')}</button>
-                </th>
+                </ResizableColumnTh>
                 {visibleDefs.map((column) => (
-                  <th key={column.key} className="whitespace-nowrap px-3 py-3">
+                  <ResizableColumnTh
+                    key={column.key}
+                    width={tablePrefs.getWidth(column.key)}
+                    minWidth={96}
+                    onWidthChange={(w) => tablePrefs.setWidth(column.key, w)}
+                    className="whitespace-nowrap px-3 py-3"
+                  >
                     <button type="button" onClick={() => toggleSort(column.key)} className="flex items-center gap-1">
                       {column.label}{sort.key === column.key && (sort.direction === 'asc' ? '↑' : '↓')}
                     </button>
-                  </th>
+                  </ResizableColumnTh>
                 ))}
-                <th className="px-3 py-3">التفاصيل</th>
+                <ResizableColumnTh
+                  width={tablePrefs.getWidth('details')}
+                  minWidth={84}
+                  onWidthChange={(w) => tablePrefs.setWidth('details', w)}
+                  className="px-3 py-3"
+                >
+                  التفاصيل
+                </ResizableColumnTh>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredProducts.map((product) => (
                 <Fragment key={product.id}>
-                  <tr key={product.id} className="cursor-pointer hover:bg-emerald-50/60 dark:hover:bg-emerald-500/5"
-                    onClick={() => setSelectedProductId((current) => current === product.id ? null : product.id)}>
+                  <tr
+                    onClick={() => setSelectedProductId((current) => current === product.id ? null : product.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setContextMenu({ x: e.clientX, y: e.clientY, data: product });
+                    }}
+                    className="cursor-pointer hover:bg-[var(--theme-accent-soft)] dark:hover:bg-slate-800/40"
+                  >
                     <td className="sticky right-0 bg-white px-3 py-3 font-semibold text-slate-900 dark:bg-slate-900 dark:text-white">
-                      <span className="inline-flex items-center gap-2"><Package className="h-3.5 w-3.5 text-emerald-600" />{product.name}</span>
+                      <span className="inline-flex items-center gap-2"><Package className="h-3.5 w-3.5 text-[var(--theme-accent)]" />{product.name}</span>
                     </td>
                     {visibleDefs.map((column) => (
                       <td key={column.key} className="whitespace-nowrap px-3 py-3 font-mono-num text-slate-700 dark:text-slate-300">
                         {renderValue(product, column.key)}
                       </td>
                     ))}
-                    <td className="px-3 py-3 text-emerald-700 dark:text-emerald-400">{selectedProductId === product.id ? 'إخفاء' : 'عرض'}</td>
+                    <td className="px-3 py-3 text-[var(--theme-accent-ink)]">{selectedProductId === product.id ? 'إخفاء' : 'عرض'}</td>
                   </tr>
                   {selectedProductId === product.id && (
-                    <tr key={product.id + '-details'} className="bg-slate-50/80 dark:bg-slate-950/60">
+                    <tr className="bg-slate-50/80 dark:bg-slate-950/60">
                       <td colSpan={visibleDefs.length + 2} className="px-4 py-4">
                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                           {[
@@ -227,7 +241,65 @@ export function ItemInquiryTab({ products, canViewProfits }: ItemInquiryTabProps
           </table>
         </div>
       </div>
-      <p className="text-xs text-slate-500 dark:text-slate-400">اضغط على أي صنف لعرض جميع بياناته. يمكنك تخصيص الحقول الظاهرة وحفظ اختيارك تلقائياً على هذا الجهاز.</p>
+      <p className="text-xs text-slate-500 dark:text-slate-400">اضغط على أي صنف لعرض جميع بياناته أو انقر بالزر الأيمن لخيارات النسخ والتصفية. يمكنك تخصيص الحقول الظاهرة وعرض الأعمدة وحفظ اختيارك تلقائياً.</p>
+
+      {contextMenu && (
+        <RowContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={contextMenu.data.name}
+          subtitle={`${contextMenu.data.category || 'عام'} · المتاح ${formatNum(contextMenu.data.stockQty)} ${contextMenu.data.unit}`}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              id: 'toggle-details',
+              label: selectedProductId === contextMenu.data.id ? 'إخفاء بطاقة التفاصيل' : 'عرض بطاقة التفاصيل الكاملة',
+              icon: <Eye className="h-3.5 w-3.5" />,
+              onClick: () =>
+                setSelectedProductId((cur) => (cur === contextMenu.data.id ? null : contextMenu.data.id)),
+            },
+            {
+              id: 'copy-name',
+              label: 'نسخ اسم الصنف',
+              icon: <Copy className="h-3.5 w-3.5" />,
+              onClick: () => navigator.clipboard?.writeText(contextMenu.data.name).catch(() => undefined),
+            },
+            ...(contextMenu.data.sku
+              ? [
+                  {
+                    id: 'copy-sku',
+                    label: 'نسخ كود الصنف (SKU)',
+                    icon: <Copy className="h-3.5 w-3.5" />,
+                    onClick: () =>
+                      navigator.clipboard?.writeText(contextMenu.data.sku).catch(() => undefined),
+                  },
+                ]
+              : []),
+            ...(contextMenu.data.barcode
+              ? [
+                  {
+                    id: 'copy-barcode',
+                    label: 'نسخ الباركود',
+                    icon: <Copy className="h-3.5 w-3.5" />,
+                    onClick: () =>
+                      navigator.clipboard?.writeText(contextMenu.data.barcode).catch(() => undefined),
+                  },
+                ]
+              : []),
+            ...(contextMenu.data.category
+              ? [
+                  {
+                    id: 'filter-category',
+                    label: `تصفية بتصنيف: ${contextMenu.data.category}`,
+                    icon: <Search className="h-3.5 w-3.5" />,
+                    dividerBefore: true,
+                    onClick: () => setCategory(contextMenu.data.category),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
     </section>
   );
 }

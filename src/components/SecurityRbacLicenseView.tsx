@@ -1,5 +1,6 @@
 import {
   CheckCircle2,
+  Copy,
   Database,
   Download,
   Edit3,
@@ -9,6 +10,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -17,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useDataTablePrefs, type DataTableColumnSpec } from '../hooks/useDataTablePrefs';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import type {
   IntegrityReport,
@@ -34,6 +37,9 @@ import {
   PERMISSION_LABELS,
   ROLE_LABELS,
 } from '../utils/formatters';
+import { DataTableCustomizer } from './ui/DataTableCustomizer';
+import { ResizableColumnTh } from './ui/ExcelColumnFilter';
+import { RowContextMenu, type RowContextMenuState } from './ui/RowContextMenu';
 import { SearchableSelect } from './ui/SearchableSelect';
 
 interface SecurityRbacLicenseViewProps {
@@ -110,6 +116,19 @@ export function SecurityRbacLicenseView({
   const debouncedAuditSearch = useDebouncedValue(auditSearch, 250);
   const [auditCatFilter, setAuditCatFilter] = useState<string>('all');
   const [auditVisibleCount, setAuditVisibleCount] = useState(20);
+  const [auditContextMenu, setAuditContextMenu] = useState<RowContextMenuState<SecurityAuditLog> | null>(null);
+
+  const auditSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'timestamp', label: 'التاريخ والوقت', locked: true, minWidth: 140 },
+      { key: 'actorName', label: 'الموظف', minWidth: 120 },
+      { key: 'category', label: 'التصنيف', minWidth: 95 },
+      { key: 'action', label: 'العملية المنفذة', locked: true, minWidth: 180 },
+      { key: 'target', label: 'الهدف', minWidth: 120 },
+    ],
+    []
+  );
+  const auditTablePrefs = useDataTablePrefs('security_audit_logs', auditSpecs);
 
   useEffect(() => {
     setStoreForm({
@@ -968,6 +987,7 @@ export function SecurityRbacLicenseView({
               <option value="settings">الإعدادات</option>
               <option value="data">البيانات و Excel</option>
             </select>
+            <DataTableCustomizer controller={auditTablePrefs} compact />
           </div>
         </div>
 
@@ -975,26 +995,88 @@ export function SecurityRbacLicenseView({
           <table className="w-full text-right text-xs">
             <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
               <tr>
-                <th className="px-3 py-2">التاريخ والوقت</th>
-                <th className="px-3 py-2">الموظف</th>
-                <th className="px-3 py-2">التصنيف</th>
-                <th className="px-3 py-2">العملية المنفذة</th>
-                <th className="px-3 py-2">الهدف</th>
+                {auditTablePrefs.isVisible('timestamp') && (
+                  <ResizableColumnTh
+                    width={auditTablePrefs.getWidth('timestamp')}
+                    minWidth={140}
+                    onWidthChange={(w) => auditTablePrefs.setWidth('timestamp', w)}
+                    className="px-3 py-2"
+                  >
+                    التاريخ والوقت
+                  </ResizableColumnTh>
+                )}
+                {auditTablePrefs.isVisible('actorName') && (
+                  <ResizableColumnTh
+                    width={auditTablePrefs.getWidth('actorName')}
+                    minWidth={120}
+                    onWidthChange={(w) => auditTablePrefs.setWidth('actorName', w)}
+                    className="px-3 py-2"
+                  >
+                    الموظف
+                  </ResizableColumnTh>
+                )}
+                {auditTablePrefs.isVisible('category') && (
+                  <ResizableColumnTh
+                    width={auditTablePrefs.getWidth('category')}
+                    minWidth={95}
+                    onWidthChange={(w) => auditTablePrefs.setWidth('category', w)}
+                    className="px-3 py-2"
+                  >
+                    التصنيف
+                  </ResizableColumnTh>
+                )}
+                {auditTablePrefs.isVisible('action') && (
+                  <ResizableColumnTh
+                    width={auditTablePrefs.getWidth('action')}
+                    minWidth={180}
+                    onWidthChange={(w) => auditTablePrefs.setWidth('action', w)}
+                    className="px-3 py-2"
+                  >
+                    العملية المنفذة
+                  </ResizableColumnTh>
+                )}
+                {auditTablePrefs.isVisible('target') && (
+                  <ResizableColumnTh
+                    width={auditTablePrefs.getWidth('target')}
+                    minWidth={120}
+                    onWidthChange={(w) => auditTablePrefs.setWidth('target', w)}
+                    className="px-3 py-2"
+                  >
+                    الهدف
+                  </ResizableColumnTh>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredAuditLogs.slice(0, auditVisibleCount).map((log) => (
-                <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-                  <td className="px-3 py-2 font-mono-num text-slate-500 dark:text-slate-400">{formatDateTimeAr(log.timestamp)}</td>
-                  <td className="px-3 py-2 font-semibold text-slate-900 dark:text-white">{log.actorName}</td>
-                  <td className="px-3 py-2 font-mono-num text-slate-500 dark:text-slate-400">{log.category}</td>
-                  <td className="px-3 py-2 text-slate-800 dark:text-slate-200">{log.action}</td>
-                  <td className="px-3 py-2 font-mono-num text-slate-500 dark:text-slate-400">{log.target || '—'}</td>
+                <tr
+                  key={log.id}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setAuditContextMenu({ x: e.clientX, y: e.clientY, data: log });
+                  }}
+                  className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 cursor-context-menu"
+                >
+                  {auditTablePrefs.isVisible('timestamp') && (
+                    <td className="px-3 py-2 font-mono-num text-slate-500 dark:text-slate-400">{formatDateTimeAr(log.timestamp)}</td>
+                  )}
+                  {auditTablePrefs.isVisible('actorName') && (
+                    <td className="px-3 py-2 font-semibold text-slate-900 dark:text-white">{log.actorName}</td>
+                  )}
+                  {auditTablePrefs.isVisible('category') && (
+                    <td className="px-3 py-2 font-mono-num text-slate-500 dark:text-slate-400">{log.category}</td>
+                  )}
+                  {auditTablePrefs.isVisible('action') && (
+                    <td className="px-3 py-2 text-slate-800 dark:text-slate-200">{log.action}</td>
+                  )}
+                  {auditTablePrefs.isVisible('target') && (
+                    <td className="px-3 py-2 font-mono-num text-slate-500 dark:text-slate-400">{log.target || '—'}</td>
+                  )}
                 </tr>
               ))}
               {filteredAuditLogs.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-3 py-6 text-center text-slate-400 dark:text-slate-500">
+                  <td colSpan={Math.max(1, auditTablePrefs.visibleColumnsCount)} className="px-3 py-6 text-center text-slate-400 dark:text-slate-500">
                     لا توجد سجلات مطابقة لعوامل التصفية الحالية
                   </td>
                 </tr>
@@ -1015,6 +1097,40 @@ export function SecurityRbacLicenseView({
           </div>
         )}
       </section>
+
+      {auditContextMenu && (
+        <RowContextMenu
+          x={auditContextMenu.x}
+          y={auditContextMenu.y}
+          title={auditContextMenu.data.action}
+          subtitle={`${auditContextMenu.data.actorName} · ${formatDateTimeAr(auditContextMenu.data.timestamp)}`}
+          onClose={() => setAuditContextMenu(null)}
+          items={[
+            {
+              id: 'copy-audit-details',
+              label: 'نسخ تفاصيل الحدث الأمني',
+              icon: <Copy className="h-3.5 w-3.5" />,
+              onClick: () => {
+                const l = auditContextMenu.data;
+                const summary = `[${formatDateTimeAr(l.timestamp)}] ${l.actorName} (${l.category}): ${l.action}${l.target ? ` -> ${l.target}` : ''}${l.details ? ` | ${l.details}` : ''}`;
+                navigator.clipboard?.writeText(summary).catch(() => undefined);
+              },
+            },
+            {
+              id: 'filter-by-actor',
+              label: `تصفية السجل بالموظف: ${auditContextMenu.data.actorName}`,
+              icon: <Search className="h-3.5 w-3.5" />,
+              onClick: () => setAuditSearch(auditContextMenu.data.actorName),
+            },
+            {
+              id: 'filter-by-cat',
+              label: `تصفية بتصنيف: ${auditContextMenu.data.category}`,
+              icon: <Search className="h-3.5 w-3.5" />,
+              onClick: () => setAuditCatFilter(auditContextMenu.data.category),
+            },
+          ]}
+        />
+      )}
 
       {/* Edit Staff Modal */}
       {editingStaff && (

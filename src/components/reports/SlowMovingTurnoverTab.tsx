@@ -1,9 +1,11 @@
 import { Copy, Search, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { useDataTablePrefs, type DataTableColumnSpec } from '../../hooks/useDataTablePrefs';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
 import type { ReportsPayload, SlowMovingProductRow, StoreActivityProfile } from '../../shared/types';
 import { formatEGP, formatNum } from '../../utils/formatters';
-import { InfiniteTableFooter } from '../ui/ExcelColumnFilter';
+import { DataTableCustomizer } from '../ui/DataTableCustomizer';
+import { InfiniteTableFooter, ResizableColumnTh } from '../ui/ExcelColumnFilter';
 import { RowContextMenu, type RowContextMenuState } from '../ui/RowContextMenu';
 
 interface SlowMovingTurnoverTabProps {
@@ -28,6 +30,22 @@ export function SlowMovingTurnoverTab({
     () => new Map(activities.map((a) => [a.id, a.nameAr])),
     [activities]
   );
+
+  const tableSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'productName', label: 'الصنف', locked: true, minWidth: 160 },
+      { key: 'activityId', label: 'النشاط', minWidth: 110 },
+      { key: 'abcClass', label: 'فئة ABC', minWidth: 90 },
+      { key: 'stockQty', label: 'المخزون المتاح', minWidth: 115 },
+      { key: 'qtySoldLast90d', label: 'المباع (90 يوم)', minWidth: 115 },
+      { key: 'turnoverRate', label: 'معدل الدوران', minWidth: 105 },
+      { key: 'daysSinceLastSale', label: 'منذ آخر بيع', minWidth: 110 },
+      ...(canViewProfits ? [{ key: 'stockCostValue', label: 'رأس المال المحتجز', minWidth: 130 }] : []),
+      { key: 'healthTag', label: 'التصنيف الحركي', minWidth: 115 },
+    ],
+    [canViewProfits]
+  );
+  const tablePrefs = useDataTablePrefs('report_slow_moving', tableSpecs);
 
   const filteredRows = useMemo(() => {
     const rows = sm?.rows || [];
@@ -138,24 +156,27 @@ export function SlowMovingTurnoverTab({
           </div>
         </div>
 
-        <div className="lg:col-span-4 relative w-full">
-          <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث باسم الصنف أو القسم..."
-            className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-7 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
+        <div className="lg:col-span-4 flex items-center gap-2 w-full">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="بحث باسم الصنف أو القسم..."
+              className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-7 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <DataTableCustomizer controller={tablePrefs} compact />
         </div>
       </div>
 
@@ -165,15 +186,96 @@ export function SlowMovingTurnoverTab({
           <table className="w-full text-right text-xs sm:text-sm">
             <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
               <tr>
-                <th className="px-4 py-3">الصنف</th>
-                <th className="px-4 py-3">النشاط</th>
-                <th className="px-4 py-3 text-center">فئة ABC</th>
-                <th className="px-4 py-3 text-center">المخزون المتاح</th>
-                <th className="px-4 py-3 text-center">المباع (90 يوم)</th>
-                <th className="px-4 py-3 text-center">معدل الدوران</th>
-                <th className="px-4 py-3 text-center">منذ آخر بيع</th>
-                {canViewProfits && <th className="px-4 py-3">رأس المال المحتجز</th>}
-                <th className="px-4 py-3">التصنيف الحركي</th>
+                {tablePrefs.isVisible('productName') && (
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('productName')}
+                    minWidth={160}
+                    onWidthChange={(w) => tablePrefs.setWidth('productName', w)}
+                    className="px-4 py-3"
+                  >
+                    الصنف
+                  </ResizableColumnTh>
+                )}
+                {tablePrefs.isVisible('activityId') && (
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('activityId')}
+                    minWidth={110}
+                    onWidthChange={(w) => tablePrefs.setWidth('activityId', w)}
+                    className="px-4 py-3"
+                  >
+                    النشاط
+                  </ResizableColumnTh>
+                )}
+                {tablePrefs.isVisible('abcClass') && (
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('abcClass')}
+                    minWidth={90}
+                    onWidthChange={(w) => tablePrefs.setWidth('abcClass', w)}
+                    className="px-4 py-3 text-center"
+                  >
+                    فئة ABC
+                  </ResizableColumnTh>
+                )}
+                {tablePrefs.isVisible('stockQty') && (
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('stockQty')}
+                    minWidth={115}
+                    onWidthChange={(w) => tablePrefs.setWidth('stockQty', w)}
+                    className="px-4 py-3 text-center"
+                  >
+                    المخزون المتاح
+                  </ResizableColumnTh>
+                )}
+                {tablePrefs.isVisible('qtySoldLast90d') && (
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('qtySoldLast90d')}
+                    minWidth={115}
+                    onWidthChange={(w) => tablePrefs.setWidth('qtySoldLast90d', w)}
+                    className="px-4 py-3 text-center"
+                  >
+                    المباع (90 يوم)
+                  </ResizableColumnTh>
+                )}
+                {tablePrefs.isVisible('turnoverRate') && (
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('turnoverRate')}
+                    minWidth={105}
+                    onWidthChange={(w) => tablePrefs.setWidth('turnoverRate', w)}
+                    className="px-4 py-3 text-center"
+                  >
+                    معدل الدوران
+                  </ResizableColumnTh>
+                )}
+                {tablePrefs.isVisible('daysSinceLastSale') && (
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('daysSinceLastSale')}
+                    minWidth={110}
+                    onWidthChange={(w) => tablePrefs.setWidth('daysSinceLastSale', w)}
+                    className="px-4 py-3 text-center"
+                  >
+                    منذ آخر بيع
+                  </ResizableColumnTh>
+                )}
+                {canViewProfits && tablePrefs.isVisible('stockCostValue') && (
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('stockCostValue')}
+                    minWidth={130}
+                    onWidthChange={(w) => tablePrefs.setWidth('stockCostValue', w)}
+                    className="px-4 py-3"
+                  >
+                    رأس المال المحتجز
+                  </ResizableColumnTh>
+                )}
+                {tablePrefs.isVisible('healthTag') && (
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('healthTag')}
+                    minWidth={115}
+                    onWidthChange={(w) => tablePrefs.setWidth('healthTag', w)}
+                    className="px-4 py-3"
+                  >
+                    التصنيف الحركي
+                  </ResizableColumnTh>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -186,33 +288,49 @@ export function SlowMovingTurnoverTab({
                   }}
                   className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                 >
-                  <td className="px-4 py-3">
-                    <div className="font-semibold text-slate-900 dark:text-white">{row.productName}</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">{row.category}</div>
-                  </td>
-                  <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
-                    {activityNameMap.get(row.activityId) || row.activityId}
-                  </td>
-                  <td className="px-4 py-3 text-center font-mono-num font-bold text-slate-800 dark:text-slate-200">
-                    {row.abcClass}
-                  </td>
-                  <td className="px-4 py-3 text-center font-mono-num text-slate-800 dark:text-slate-200">
-                    {formatNum(row.stockQty)} {row.unit}
-                  </td>
-                  <td className="px-4 py-3 text-center font-mono-num text-slate-800 dark:text-slate-200">{formatNum(row.qtySoldLast90d)}</td>
-                  <td className="px-4 py-3 text-center font-mono-num text-slate-800 dark:text-slate-200">{row.turnoverRate}×</td>
-                  <td className="px-4 py-3 text-center font-mono-num text-xs text-slate-600 dark:text-slate-300">
-                    {row.daysSinceLastSale === null ? 'لم يُبع مطلقاً' : `${row.daysSinceLastSale} يوم`}
-                  </td>
-                  {canViewProfits && (
+                  {tablePrefs.isVisible('productName') && (
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-900 dark:text-white">{row.productName}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{row.category}</div>
+                    </td>
+                  )}
+                  {tablePrefs.isVisible('activityId') && (
+                    <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
+                      {activityNameMap.get(row.activityId) || row.activityId}
+                    </td>
+                  )}
+                  {tablePrefs.isVisible('abcClass') && (
+                    <td className="px-4 py-3 text-center font-mono-num font-bold text-slate-800 dark:text-slate-200">
+                      {row.abcClass}
+                    </td>
+                  )}
+                  {tablePrefs.isVisible('stockQty') && (
+                    <td className="px-4 py-3 text-center font-mono-num text-slate-800 dark:text-slate-200">
+                      {formatNum(row.stockQty)} {row.unit}
+                    </td>
+                  )}
+                  {tablePrefs.isVisible('qtySoldLast90d') && (
+                    <td className="px-4 py-3 text-center font-mono-num text-slate-800 dark:text-slate-200">{formatNum(row.qtySoldLast90d)}</td>
+                  )}
+                  {tablePrefs.isVisible('turnoverRate') && (
+                    <td className="px-4 py-3 text-center font-mono-num text-slate-800 dark:text-slate-200">{row.turnoverRate}×</td>
+                  )}
+                  {tablePrefs.isVisible('daysSinceLastSale') && (
+                    <td className="px-4 py-3 text-center font-mono-num text-xs text-slate-600 dark:text-slate-300">
+                      {row.daysSinceLastSale === null ? 'لم يُبع مطلقاً' : `${row.daysSinceLastSale} يوم`}
+                    </td>
+                  )}
+                  {canViewProfits && tablePrefs.isVisible('stockCostValue') && (
                     <td className="px-4 py-3 font-mono-num font-semibold text-slate-900 dark:text-slate-100">{formatEGP(row.stockCostValue)}</td>
                   )}
-                  <td className="px-4 py-3 text-xs font-bold">
-                    {row.healthTag === 'dead' && <span className="text-rose-600 dark:text-rose-400">راكد</span>}
-                    {row.healthTag === 'slow' && <span className="text-amber-600 dark:text-amber-400">بطيء الحركة</span>}
-                    {row.healthTag === 'normal' && <span className="text-slate-600 dark:text-slate-300">متوازن</span>}
-                    {row.healthTag === 'fast' && <span className="text-emerald-600 dark:text-emerald-400">سريع الدوران</span>}
-                  </td>
+                  {tablePrefs.isVisible('healthTag') && (
+                    <td className="px-4 py-3 text-xs font-bold">
+                      {row.healthTag === 'dead' && <span className="text-rose-600 dark:text-rose-400">راكد</span>}
+                      {row.healthTag === 'slow' && <span className="text-amber-600 dark:text-amber-400">بطيء الحركة</span>}
+                      {row.healthTag === 'normal' && <span className="text-slate-600 dark:text-slate-300">متوازن</span>}
+                      {row.healthTag === 'fast' && <span className="text-emerald-600 dark:text-emerald-400">سريع الدوران</span>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

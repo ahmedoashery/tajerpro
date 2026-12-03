@@ -1,5 +1,6 @@
-import { BookmarkPlus, Play, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { BookmarkPlus, Copy, Play, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useDataTablePrefs, type DataTableColumnSpec } from '../../hooks/useDataTablePrefs';
 import type {
   CustomReportConfig,
   CustomReportDataSource,
@@ -9,6 +10,9 @@ import type {
   StoreActivityId,
 } from '../../shared/types';
 import { formatNum } from '../../utils/formatters';
+import { DataTableCustomizer } from '../ui/DataTableCustomizer';
+import { ResizableColumnTh } from '../ui/ExcelColumnFilter';
+import { RowContextMenu, type RowContextMenuState } from '../ui/RowContextMenu';
 
 interface CustomReportBuilderTabProps {
   presets: SavedCustomReportPreset[];
@@ -152,6 +156,19 @@ export function CustomReportBuilderTab({
   const [running, setRunning] = useState(false);
   const [savingPreset, setSavingPreset] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<RowContextMenuState<Array<string | number>> | null>(null);
+
+  const resultSpecs: DataTableColumnSpec[] = useMemo(
+    () =>
+      (result?.headers || []).map((h, i) => ({
+        key: `col_${i}`,
+        label: h,
+        locked: i === 0,
+        minWidth: 100,
+      })),
+    [result?.headers]
+  );
+  const resultPrefs = useDataTablePrefs(`report_custom_${source}`, resultSpecs);
 
   const availableColumns = SOURCE_CATALOG[source].columns.filter(
     (c) => canViewProfits || !c.profitSensitive
@@ -503,39 +520,60 @@ export function CustomReportBuilderTab({
               </h3>
               <div className="text-xs text-slate-500 font-mono-num">{result.subtitle}</div>
             </div>
+            <DataTableCustomizer controller={resultPrefs} compact />
           </div>
 
           <div className="overflow-auto max-h-[460px]">
             <table className="w-full text-right text-xs sm:text-sm">
               <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                 <tr>
-                  {result.headers.map((h, i) => (
-                    <th key={`${h}-${i}`} className="px-4 py-3 whitespace-nowrap">
-                      {h}
-                    </th>
-                  ))}
+                  {result.headers.map((h, i) =>
+                    resultPrefs.isVisible(`col_${i}`) ? (
+                      <ResizableColumnTh
+                        key={`${h}-${i}`}
+                        width={resultPrefs.getWidth(`col_${i}`)}
+                        minWidth={100}
+                        onWidthChange={(w) => resultPrefs.setWidth(`col_${i}`, w)}
+                        className="px-4 py-3 whitespace-nowrap"
+                      >
+                        {h}
+                      </ResizableColumnTh>
+                    ) : null
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {result.rows.length === 0 ? (
                   <tr>
-                    <td colSpan={result.headers.length} className="px-4 py-8 text-center text-xs text-slate-500">
+                    <td
+                      colSpan={Math.max(1, resultPrefs.visibleColumnsCount)}
+                      className="px-4 py-8 text-center text-xs text-slate-500"
+                    >
                       لا توجد نتائج مطابقة لشروط التصفية المحددة.
                     </td>
                   </tr>
                 ) : (
                   result.rows.slice(0, 250).map((row, rIdx) => (
-                    <tr key={rIdx} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      {row.map((cell, cIdx) => (
-                        <td
-                          key={cIdx}
-                          className={`px-4 py-2.5 whitespace-nowrap ${
-                            typeof cell === 'number' ? 'font-mono-num font-semibold' : ''
-                          }`}
-                        >
-                          {typeof cell === 'number' ? formatNum(cell) : String(cell)}
-                        </td>
-                      ))}
+                    <tr
+                      key={rIdx}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setContextMenu({ x: e.clientX, y: e.clientY, data: row });
+                      }}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                    >
+                      {row.map((cell, cIdx) =>
+                        resultPrefs.isVisible(`col_${cIdx}`) ? (
+                          <td
+                            key={cIdx}
+                            className={`px-4 py-2.5 whitespace-nowrap ${
+                              typeof cell === 'number' ? 'font-mono-num font-semibold' : ''
+                            }`}
+                          >
+                            {typeof cell === 'number' ? formatNum(cell) : String(cell)}
+                          </td>
+                        ) : null
+                      )}
                     </tr>
                   ))
                 )}
@@ -543,22 +581,56 @@ export function CustomReportBuilderTab({
               {result.totalsRow && (
                 <tfoot>
                   <tr className="border-t border-slate-200 bg-slate-50 font-bold text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-white">
-                    {result.totalsRow.map((cell, cIdx) => (
-                      <td
-                        key={cIdx}
-                        className={`px-4 py-3 whitespace-nowrap ${
-                          typeof cell === 'number' ? 'font-mono-num text-emerald-600 dark:text-emerald-400' : ''
-                        }`}
-                      >
-                        {typeof cell === 'number' ? formatNum(cell) : String(cell)}
-                      </td>
-                    ))}
+                    {result.totalsRow.map((cell, cIdx) =>
+                      resultPrefs.isVisible(`col_${cIdx}`) ? (
+                        <td
+                          key={cIdx}
+                          className={`px-4 py-3 whitespace-nowrap ${
+                            typeof cell === 'number' ? 'font-mono-num text-emerald-600 dark:text-emerald-400' : ''
+                          }`}
+                        >
+                          {typeof cell === 'number' ? formatNum(cell) : String(cell)}
+                        </td>
+                      ) : null
+                    )}
                   </tr>
                 </tfoot>
               )}
             </table>
           </div>
         </div>
+      )}
+
+      {contextMenu && result && (
+        <RowContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={String(contextMenu.data[0] ?? 'صف بيانات')}
+          subtitle={result.title}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              id: 'copy-first-cell',
+              label: 'نسخ القيمة الأولى بالصف',
+              icon: <Copy className="h-3.5 w-3.5" />,
+              onClick: () =>
+                navigator.clipboard
+                  ?.writeText(String(contextMenu.data[0] ?? ''))
+                  .catch(() => undefined),
+            },
+            {
+              id: 'copy-full-row',
+              label: 'نسخ كامل الصف (نص منسق)',
+              icon: <Copy className="h-3.5 w-3.5" />,
+              onClick: () => {
+                const line = contextMenu.data
+                  .map((cell, idx) => `${result.headers[idx] || idx}: ${String(cell)}`)
+                  .join(' | ');
+                navigator.clipboard?.writeText(line).catch(() => undefined);
+              },
+            },
+          ]}
+        />
       )}
     </div>
   );

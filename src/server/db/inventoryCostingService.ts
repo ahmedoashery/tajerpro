@@ -112,7 +112,7 @@ export class InventoryCostingService {
   }): ActivityInventoryPolicy {
     const current = this.getActivityPolicy(input.activityId);
     if (current.lockedAt) {
-      throw new Error('لا يمكن تغيير طريقة تقييم المخزون بعد بدء الحركات. يلزم إجراء تحويل معتمد.');
+      throw new Error('سياسة تقييم المخزون مقفلة: لا يمكن تغيير طريقة تقييم المخزون بعد بدء الحركات. يلزم إجراء تحويل معتمد.');
     }
 
     const hasPostedMovement = Boolean(this.db.prepare(`

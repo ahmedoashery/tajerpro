@@ -31,6 +31,7 @@ export function ReportPrintSheets({
     equity_partners: 'تقرير حصص الشركاء وتوزيع الأرباح والمسحوبات',
     sales_profit: `تقرير المبيعات والأرباح (${report.period === 'daily' ? 'يومي' : report.period === 'monthly' ? 'شهري' : 'سنوي'})`,
     product_profit: 'تقرير أرباح الأصناف التفصيلي (بتاريخ الفاتورة)',
+    item_inquiry: 'تقرير استعلام صنف وجرد المخزون',
     slow_moving: 'تقرير الأصناف الراكدة ومعدل دوران المخزون (ABC)',
     inventory_health: 'تقرير جرد وحالة المخزون والتقييم المالي',
     custom_report: customReport?.title || 'تقرير مخصص',

@@ -244,6 +244,7 @@ export interface StoreSettings {
   currency: 'EGP';
   vatPercent: number;
   allowNegativeStock: boolean;
+  allowDuplicateInvoiceItems?: boolean;
   autoPrintAfterSale: boolean;
   requireLoginOnStart: boolean;
   setupCompleted?: boolean;
@@ -593,6 +594,7 @@ export type ReportSubTab =
   | 'equity_partners'
   | 'sales_profit'
   | 'product_profit'
+  | 'purchase_reports'
   | 'slow_moving'
   | 'inventory_health'
   | 'item_inquiry'
@@ -833,6 +835,7 @@ export interface ReportsPayload {
     drawingsInPeriod: EquityDrawing[];
   };
   peakTimeAnalytics?: PeakTimeAnalytics;
+  purchaseReport?: PurchaseReportSummary;
   executiveSummary?: {
     grossSalesBeforeReturns: number;
     returnsTotal: number;
@@ -897,6 +900,90 @@ export interface PeakTimeAnalytics {
   byDayOfWeek: PeakDayBucket[];
   peakHourLabel: string;
   peakDayLabel: string;
+}
+
+export interface PurchaseReportSupplierRow {
+  supplierId: string;
+  supplierName: string;
+  orderCount: number;
+  grossPurchases: number;
+  returnsTotal: number;
+  netPurchases: number;
+  paidAmount: number;
+  remainingDebt: number;
+}
+
+export interface PurchaseReportOrderRow {
+  id: string;
+  purchaseNumber: string;
+  supplierId: string;
+  supplierName: string;
+  activityId: StoreActivityId;
+  createdAt: string;
+  paymentSource: 'cash' | 'bank_transfer' | 'credit';
+  itemsCount: number;
+  grandTotal: number;
+  returnedTotal: number;
+  netTotal: number;
+  paidAmount: number;
+  remainingDebt: number;
+}
+
+export interface PurchaseReportSummary {
+  totals: {
+    orderCount: number;
+    grossPurchases: number;
+    returnsTotal: number;
+    netPurchases: number;
+    paidAmount: number;
+    remainingDebt: number;
+    returnCount: number;
+  };
+  bySupplier: PurchaseReportSupplierRow[];
+  rows: PurchaseReportOrderRow[];
+}
+
+export interface Warehouse {
+  id: string;
+  name: string;
+  code: string;
+  address: string;
+  phone: string;
+  isDefault: boolean;
+  active: boolean;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WarehouseStockEntry {
+  id: string;
+  warehouseId: string;
+  productId: string;
+  qty: number;
+  updatedAt: string;
+}
+
+export interface WarehouseTransferItem {
+  id: string;
+  transferId: string;
+  productId: string;
+  productName: string;
+  unit: string;
+  quantity: number;
+}
+
+export interface WarehouseTransfer {
+  id: string;
+  transferNumber: string;
+  fromWarehouseId: string;
+  fromWarehouseName: string;
+  toWarehouseId: string;
+  toWarehouseName: string;
+  actorName: string;
+  notes: string;
+  createdAt: string;
+  items: WarehouseTransferItem[];
 }
 
 export interface DashboardSummary {
@@ -1106,6 +1193,9 @@ export interface BootstrapSnapshot {
   recurringExpenses?: RecurringExpense[];
   ownerAlerts?: OwnerAnomalyAlert[];
   reorderSuggestions?: AutoReorderSupplierGroup[];
+  warehouses?: Warehouse[];
+  warehouseStock?: WarehouseStockEntry[];
+  warehouseTransfers?: WarehouseTransfer[];
   connectedTerminals: number;
   locked?: boolean;
   authenticated?: boolean;

@@ -4,6 +4,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Copy,
+  Edit3,
   Eye,
   FileSpreadsheet,
   FileText,
@@ -21,6 +22,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePrint } from '../context/PrintContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useDataTablePrefs, type DataTableColumnSpec } from '../hooks/useDataTablePrefs';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useSectionPrefs } from '../hooks/useSectionPrefs';
 import type {
@@ -47,11 +49,13 @@ import {
   formatInvoiceWhatsAppText,
 } from '../utils/whatsappShare';
 import { PartialReturnModal } from './PartialReturnModal';
+import { DataTableCustomizer } from './ui/DataTableCustomizer';
 import {
   ActiveExcelFiltersBar,
   type ExcelColumnDef,
   ExcelColumnHeader,
   InfiniteTableFooter,
+  ResizableColumnTh,
   useExcelTableFilter,
 } from './ui/ExcelColumnFilter';
 import { type ContextMenuItem, RowContextMenu, type RowContextMenuState } from './ui/RowContextMenu';
@@ -69,6 +73,7 @@ interface InvoicesViewProps {
   canReturnInvoice: boolean;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
   onMutated: (msg: string) => void;
+  onEditInvoice?: (invoice: Invoice) => void;
 }
 
 function getStatusLabel(status: InvoiceStatus): string {
@@ -101,6 +106,7 @@ export function InvoicesView({
   canReturnInvoice,
   apiFetch,
   onMutated,
+  onEditInvoice,
 }: InvoicesViewProps) {
   const {
     printDocument,
@@ -210,6 +216,19 @@ export function InvoicesView({
   );
 
   const excel = useExcelTableFilter(baseFiltered, excelColumns);
+
+  const tableColumnSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'invoiceNumber', label: 'الفاتورة', locked: true, filterable: true, minWidth: 135 },
+      { key: 'customerName', label: 'العميل', filterable: true, minWidth: 130 },
+      { key: 'paymentMethod', label: 'الدفع', filterable: true, minWidth: 110 },
+      { key: 'grandTotal', label: 'الإجمالي', filterable: true, minWidth: 110 },
+      ...(canViewProfits ? [{ key: 'profit', label: 'الربح التاريخي', minWidth: 110 }] : []),
+      { key: 'status', label: 'الحالة', filterable: true, minWidth: 95 },
+    ],
+    [canViewProfits]
+  );
+  const tablePrefs = useDataTablePrefs('invoices_master', tableColumnSpecs);
 
   const { visibleItems, visibleCount, totalCount, hasMore, loadMore, sentinelRef } =
     useInfiniteScroll(excel.filteredRows, {
@@ -539,6 +558,8 @@ export function InvoicesView({
             </button>
           </div>
 
+          {viewMode === 'table' && <DataTableCustomizer controller={tablePrefs} compact />}
+
           <button
             type="button"
             onClick={() => {
@@ -765,7 +786,12 @@ export function InvoicesView({
               <table className="w-full text-right text-xs">
                 <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                   <tr>
-                    <th className="px-3.5 py-3">
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('invoiceNumber')}
+                      minWidth={135}
+                      onWidthChange={(w) => tablePrefs.setWidth('invoiceNumber', w)}
+                      className="px-3.5 py-3"
+                    >
                       <ExcelColumnHeader
                         columnKey="invoiceNumber"
                         label="الفاتورة"
@@ -776,68 +802,110 @@ export function InvoicesView({
                         }
                         onApplyFilter={(v) => excel.applyColumnFilter('invoiceNumber', v)}
                         onSort={(d) => excel.setColumnSort('invoiceNumber', d)}
+                        showFilterButton={tablePrefs.isFilterShown('invoiceNumber')}
                       />
-                    </th>
-                    <th className="px-3.5 py-3">
-                      <ExcelColumnHeader
-                        columnKey="customerName"
-                        label="العميل"
-                        options={excel.getColumnOptions('customerName')}
-                        activeFilterValues={excel.columnFilters['customerName']}
-                        sortDirection={
-                          excel.sortState.columnKey === 'customerName' ? excel.sortState.direction : null
-                        }
-                        onApplyFilter={(v) => excel.applyColumnFilter('customerName', v)}
-                        onSort={(d) => excel.setColumnSort('customerName', d)}
-                      />
-                    </th>
-                    <th className="px-3.5 py-3">
-                      <ExcelColumnHeader
-                        columnKey="paymentMethod"
-                        label="الدفع"
-                        options={excel.getColumnOptions('paymentMethod')}
-                        activeFilterValues={excel.columnFilters['paymentMethod']}
-                        sortDirection={
-                          excel.sortState.columnKey === 'paymentMethod' ? excel.sortState.direction : null
-                        }
-                        onApplyFilter={(v) => excel.applyColumnFilter('paymentMethod', v)}
-                        onSort={(d) => excel.setColumnSort('paymentMethod', d)}
-                      />
-                    </th>
-                    <th className="px-3.5 py-3">
-                      <ExcelColumnHeader
-                        columnKey="grandTotal"
-                        label="الإجمالي"
-                        options={excel.getColumnOptions('grandTotal')}
-                        activeFilterValues={excel.columnFilters['grandTotal']}
-                        sortDirection={
-                          excel.sortState.columnKey === 'grandTotal' ? excel.sortState.direction : null
-                        }
-                        onApplyFilter={(v) => excel.applyColumnFilter('grandTotal', v)}
-                        onSort={(d) => excel.setColumnSort('grandTotal', d)}
-                      />
-                    </th>
-                    {canViewProfits && <th className="px-3.5 py-3">الربح التاريخي</th>}
-                    <th className="px-3.5 py-3">
-                      <ExcelColumnHeader
-                        columnKey="status"
-                        label="الحالة"
-                        options={excel.getColumnOptions('status')}
-                        activeFilterValues={excel.columnFilters['status']}
-                        sortDirection={
-                          excel.sortState.columnKey === 'status' ? excel.sortState.direction : null
-                        }
-                        onApplyFilter={(v) => excel.applyColumnFilter('status', v)}
-                        onSort={(d) => excel.setColumnSort('status', d)}
-                      />
-                    </th>
+                    </ResizableColumnTh>
+                    {tablePrefs.isVisible('customerName') && (
+                      <ResizableColumnTh
+                        width={tablePrefs.getWidth('customerName')}
+                        minWidth={130}
+                        onWidthChange={(w) => tablePrefs.setWidth('customerName', w)}
+                        className="px-3.5 py-3"
+                      >
+                        <ExcelColumnHeader
+                          columnKey="customerName"
+                          label="العميل"
+                          options={excel.getColumnOptions('customerName')}
+                          activeFilterValues={excel.columnFilters['customerName']}
+                          sortDirection={
+                            excel.sortState.columnKey === 'customerName' ? excel.sortState.direction : null
+                          }
+                          onApplyFilter={(v) => excel.applyColumnFilter('customerName', v)}
+                          onSort={(d) => excel.setColumnSort('customerName', d)}
+                          showFilterButton={tablePrefs.isFilterShown('customerName')}
+                        />
+                      </ResizableColumnTh>
+                    )}
+                    {tablePrefs.isVisible('paymentMethod') && (
+                      <ResizableColumnTh
+                        width={tablePrefs.getWidth('paymentMethod')}
+                        minWidth={110}
+                        onWidthChange={(w) => tablePrefs.setWidth('paymentMethod', w)}
+                        className="px-3.5 py-3"
+                      >
+                        <ExcelColumnHeader
+                          columnKey="paymentMethod"
+                          label="الدفع"
+                          options={excel.getColumnOptions('paymentMethod')}
+                          activeFilterValues={excel.columnFilters['paymentMethod']}
+                          sortDirection={
+                            excel.sortState.columnKey === 'paymentMethod' ? excel.sortState.direction : null
+                          }
+                          onApplyFilter={(v) => excel.applyColumnFilter('paymentMethod', v)}
+                          onSort={(d) => excel.setColumnSort('paymentMethod', d)}
+                          showFilterButton={tablePrefs.isFilterShown('paymentMethod')}
+                        />
+                      </ResizableColumnTh>
+                    )}
+                    {tablePrefs.isVisible('grandTotal') && (
+                      <ResizableColumnTh
+                        width={tablePrefs.getWidth('grandTotal')}
+                        minWidth={110}
+                        onWidthChange={(w) => tablePrefs.setWidth('grandTotal', w)}
+                        className="px-3.5 py-3"
+                      >
+                        <ExcelColumnHeader
+                          columnKey="grandTotal"
+                          label="الإجمالي"
+                          options={excel.getColumnOptions('grandTotal')}
+                          activeFilterValues={excel.columnFilters['grandTotal']}
+                          sortDirection={
+                            excel.sortState.columnKey === 'grandTotal' ? excel.sortState.direction : null
+                          }
+                          onApplyFilter={(v) => excel.applyColumnFilter('grandTotal', v)}
+                          onSort={(d) => excel.setColumnSort('grandTotal', d)}
+                          showFilterButton={tablePrefs.isFilterShown('grandTotal')}
+                        />
+                      </ResizableColumnTh>
+                    )}
+                    {canViewProfits && tablePrefs.isVisible('profit') && (
+                      <ResizableColumnTh
+                        width={tablePrefs.getWidth('profit')}
+                        minWidth={110}
+                        onWidthChange={(w) => tablePrefs.setWidth('profit', w)}
+                        className="px-3.5 py-3"
+                      >
+                        الربح التاريخي
+                      </ResizableColumnTh>
+                    )}
+                    {tablePrefs.isVisible('status') && (
+                      <ResizableColumnTh
+                        width={tablePrefs.getWidth('status')}
+                        minWidth={95}
+                        onWidthChange={(w) => tablePrefs.setWidth('status', w)}
+                        className="px-3.5 py-3"
+                      >
+                        <ExcelColumnHeader
+                          columnKey="status"
+                          label="الحالة"
+                          options={excel.getColumnOptions('status')}
+                          activeFilterValues={excel.columnFilters['status']}
+                          sortDirection={
+                            excel.sortState.columnKey === 'status' ? excel.sortState.direction : null
+                          }
+                          onApplyFilter={(v) => excel.applyColumnFilter('status', v)}
+                          onSort={(d) => excel.setColumnSort('status', d)}
+                          showFilterButton={tablePrefs.isFilterShown('status')}
+                        />
+                      </ResizableColumnTh>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {visibleItems.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={canViewProfits ? 6 : 5}
+                        colSpan={Math.max(1, tablePrefs.visibleColumnsCount)}
                         className="px-4 py-10 text-center text-sm text-slate-500"
                       >
                         لا توجد فواتير مطابقة لخيارات البحث والتصفية.
@@ -872,35 +940,43 @@ export function InvoicesView({
                               {formatDateTimeAr(inv.createdAt)}
                             </div>
                           </td>
-                          <td className="px-3.5 py-3">
-                            <div className="font-medium text-slate-900 dark:text-slate-100">
-                              {inv.customerName}
-                            </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {inv.cashierName}
-                            </div>
-                          </td>
-                          <td className="px-3.5 py-3">
-                            <div className="text-slate-800 dark:text-slate-200">
-                              {PAYMENT_METHOD_LABELS[inv.paymentMethod]}
-                            </div>
-                            {inv.paymentRef && (
-                              <div className="font-mono-num text-[10px] text-slate-500">
-                                {inv.paymentRef}
+                          {tablePrefs.isVisible('customerName') && (
+                            <td className="px-3.5 py-3">
+                              <div className="font-medium text-slate-900 dark:text-slate-100">
+                                {inv.customerName}
                               </div>
-                            )}
-                          </td>
-                          <td className="px-3.5 py-3 font-mono-num font-bold text-slate-900 dark:text-white">
-                            {formatEGP(inv.grandTotal)}
-                          </td>
-                          {canViewProfits && (
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {inv.cashierName}
+                              </div>
+                            </td>
+                          )}
+                          {tablePrefs.isVisible('paymentMethod') && (
+                            <td className="px-3.5 py-3">
+                              <div className="text-slate-800 dark:text-slate-200">
+                                {PAYMENT_METHOD_LABELS[inv.paymentMethod]}
+                              </div>
+                              {inv.paymentRef && (
+                                <div className="font-mono-num text-[10px] text-slate-500">
+                                  {inv.paymentRef}
+                                </div>
+                              )}
+                            </td>
+                          )}
+                          {tablePrefs.isVisible('grandTotal') && (
+                            <td className="px-3.5 py-3 font-mono-num font-bold text-slate-900 dark:text-white">
+                              {formatEGP(inv.grandTotal)}
+                            </td>
+                          )}
+                          {canViewProfits && tablePrefs.isVisible('profit') && (
                             <td className="px-3.5 py-3 font-mono-num font-bold text-emerald-600 dark:text-emerald-400">
                               {inv.status === 'returned' ? '0 ج.م' : `+${formatEGP(inv.totalProfit)}`}
                             </td>
                           )}
-                          <td className={`px-3.5 py-3 font-semibold ${getStatusTextClass(inv.status)}`}>
-                            {getStatusLabel(inv.status)}
-                          </td>
+                          {tablePrefs.isVisible('status') && (
+                            <td className={`px-3.5 py-3 font-semibold ${getStatusTextClass(inv.status)}`}>
+                              {getStatusLabel(inv.status)}
+                            </td>
+                          )}
                         </tr>
                       );
                     })
@@ -1311,6 +1387,19 @@ export function InvoicesView({
                   <span>{copiedId === selectedInvoice.id ? 'تم النسخ' : 'نسخ النص'}</span>
                 </button>
 
+                {onEditInvoice &&
+                  selectedInvoice.status === 'completed' &&
+                  Number(selectedInvoice.returnedTotal || 0) <= 0.001 && (
+                    <button
+                      type="button"
+                      onClick={() => onEditInvoice(selectedInvoice)}
+                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300 whitespace-nowrap"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>تعديل الفاتورة في المحرر</span>
+                    </button>
+                  )}
+
                 {(selectedInvoice.status === 'completed' || selectedInvoice.status === 'partial_returned') &&
                   canReturnInvoice && (
                     <>
@@ -1460,13 +1549,27 @@ export function InvoicesView({
               },
             ];
 
+            if (onEditInvoice && inv.status === 'completed' && Number(inv.returnedTotal || 0) <= 0.001) {
+              items.push({
+                id: 'edit-invoice',
+                label: 'تعديل الفاتورة في المحرر',
+                icon: <Edit3 className="h-3.5 w-3.5" />,
+                dividerBefore: true,
+                onClick: () => onEditInvoice(inv),
+              });
+            }
+
             if (canReturnInvoice && inv.status !== 'returned') {
               items.push({
                 id: 'partial-return',
                 label: 'مرتجع جزئي / استبدال',
                 icon: <RotateCcw className="h-3.5 w-3.5" />,
                 danger: true,
-                dividerBefore: true,
+                dividerBefore: !(
+                  onEditInvoice &&
+                  inv.status === 'completed' &&
+                  Number(inv.returnedTotal || 0) <= 0.001
+                ),
                 onClick: () => {
                   setSelectedId(inv.id);
                   setPartialReturnOpen(true);

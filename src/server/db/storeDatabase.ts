@@ -1307,6 +1307,7 @@ export class StoreDatabase {
       currency: 'EGP',
       vatPercent: Number(row.vat_percent || 0),
       allowNegativeStock: Boolean(row.allow_negative_stock),
+      allowDuplicateInvoiceItems: Boolean(row.allow_duplicate_invoice_items),
       autoPrintAfterSale: Boolean(row.auto_print_after_sale),
       requireLoginOnStart: row.require_login_on_start === undefined ? true : Boolean(row.require_login_on_start),
       setupCompleted: row.setup_completed === undefined ? true : Boolean(row.setup_completed),
@@ -1437,6 +1438,7 @@ export class StoreDatabase {
     receiptFooter?: string;
     vatPercent?: number;
     allowNegativeStock?: boolean;
+    allowDuplicateInvoiceItems?: boolean;
     autoPrintAfterSale?: boolean;
     requireLoginOnStart?: boolean;
     setupCompleted?: boolean;
@@ -1456,6 +1458,10 @@ export class StoreDatabase {
     const nextFooter = patch.receiptFooter?.trim() ?? current.receiptFooter;
     const nextVat = patch.vatPercent !== undefined ? Math.max(0, Math.min(30, Number(patch.vatPercent))) : current.vatPercent;
     const nextAllowNeg = patch.allowNegativeStock !== undefined ? Boolean(patch.allowNegativeStock) : current.allowNegativeStock;
+    const nextAllowDup =
+      patch.allowDuplicateInvoiceItems !== undefined
+        ? Boolean(patch.allowDuplicateInvoiceItems)
+        : Boolean(current.allowDuplicateInvoiceItems);
     const nextAutoPrint = patch.autoPrintAfterSale !== undefined ? Boolean(patch.autoPrintAfterSale) : current.autoPrintAfterSale;
     const nextReqLogin = patch.requireLoginOnStart !== undefined ? Boolean(patch.requireLoginOnStart) : current.requireLoginOnStart;
     const nextSetupCompleted =
@@ -1481,7 +1487,7 @@ export class StoreDatabase {
       .prepare(
         `UPDATE store_settings SET
           store_name = ?, activity_id = ?, phone = ?, address = ?, tax_number = ?, receipt_footer = ?,
-          vat_percent = ?, allow_negative_stock = ?, auto_print_after_sale = ?, require_login_on_start = ?,
+          vat_percent = ?, allow_negative_stock = ?, allow_duplicate_invoice_items = ?, auto_print_after_sale = ?, require_login_on_start = ?,
           setup_completed = ?, print_template_json = ?, loyalty_config_json = ?, mysql_config_json = ?
          WHERE id = 1`
       )
@@ -1494,6 +1500,7 @@ export class StoreDatabase {
         nextFooter,
         nextVat,
         nextAllowNeg ? 1 : 0,
+        nextAllowDup ? 1 : 0,
         nextAutoPrint ? 1 : 0,
         nextReqLogin ? 1 : 0,
         nextSetupCompleted ? 1 : 0,
@@ -2272,16 +2279,25 @@ export class StoreDatabase {
       let itemDiscounts = 0;
       let totalCostAtSale = 0;
       const resolvedItems: Array<InvoiceItem & { category: string }> = [];
+      const updatedProductsMap = new Map<string, Product>();
 
+      // Upfront aggregate stock check across all lines (supports duplicate item rows safely)
+      const requestedQtyByProd = new Map<string, number>();
       for (const reqItem of input.items) {
         const qty = Number(reqItem.quantity);
         if (!Number.isFinite(qty) || qty <= 0) throw new Error('الكمية يجب أن تكون أكبر من صفر.');
-
         const prod = this.getProductById(reqItem.productId);
         if (!prod) throw new Error('أحد الأصناف غير موجود.');
-        if (!settings.allowNegativeStock && prod.stockQty < qty) {
+        const acc = Number(((requestedQtyByProd.get(prod.id) || 0) + qty).toFixed(3));
+        requestedQtyByProd.set(prod.id, acc);
+        if (!settings.allowNegativeStock && prod.stockQty < acc) {
           throw new Error(`الكمية المتاحة من "${prod.name}" هي (${prod.stockQty} ${prod.unit}) فقط.`);
         }
+      }
+
+      for (const reqItem of input.items) {
+        const qty = Number(reqItem.quantity);
+        const prod = this.getProductById(reqItem.productId)!;
 
         const requestedTier: PriceTier =
           reqItem.priceTier === 'wholesale' ||
@@ -2366,7 +2382,7 @@ export class StoreDatabase {
           lineProfit,
         });
 
-        updatedProducts.push({ ...prod, stockQty: nextStock, updatedAt: now });
+        updatedProductsMap.set(prod.id, { ...prod, stockQty: nextStock, updatedAt: now });
         movements.push({
           id: moveId,
           productId: prod.id,
@@ -2379,6 +2395,7 @@ export class StoreDatabase {
           createdAt: now,
         });
       }
+      updatedProducts.push(...updatedProductsMap.values());
 
       const afterItemDiscTotal = Number(Math.max(0, subtotal - itemDiscounts).toFixed(2));
 
@@ -2988,7 +3005,21 @@ export class StoreDatabase {
         customerName = customerRow.name;
       }
 
-      // 6) Resolve & apply new items
+      // 6) Upfront aggregate stock check across all edited lines before consuming cost layers/stock
+      const requestedEditQtyByProd = new Map<string, number>();
+      for (const reqItem of input.items) {
+        const qty = Number(reqItem.quantity);
+        if (!Number.isFinite(qty) || qty <= 0) throw new Error('الكمية يجب أن تكون أكبر من صفر.');
+        const prod = this.getProductById(reqItem.productId);
+        if (!prod) throw new Error('أحد الأصناف غير موجود.');
+        const acc = Number(((requestedEditQtyByProd.get(prod.id) || 0) + qty).toFixed(3));
+        requestedEditQtyByProd.set(prod.id, acc);
+        if (!settings.allowNegativeStock && prod.stockQty < acc) {
+          throw new Error(`الكمية المتاحة من "${prod.name}" هي (${prod.stockQty} ${prod.unit}) فقط.`);
+        }
+      }
+
+      // Resolve & apply new items
       let subtotal = 0;
       let itemDiscounts = 0;
       let totalCostAtSale = 0;
@@ -2997,13 +3028,7 @@ export class StoreDatabase {
 
       for (const reqItem of input.items) {
         const qty = Number(reqItem.quantity);
-        if (!Number.isFinite(qty) || qty <= 0) throw new Error('الكمية يجب أن تكون أكبر من صفر.');
-
-        const prod = this.getProductById(reqItem.productId);
-        if (!prod) throw new Error('أحد الأصناف غير موجود.');
-        if (!settings.allowNegativeStock && prod.stockQty < qty) {
-          throw new Error(`الكمية المتاحة من "${prod.name}" هي (${prod.stockQty} ${prod.unit}) فقط.`);
-        }
+        const prod = this.getProductById(reqItem.productId)!;
 
         const requestedTier: PriceTier =
           reqItem.priceTier === 'wholesale' ||
@@ -5856,6 +5881,12 @@ export class StoreDatabase {
 
   private deleteAllOperationalAndConfigTables(): void {
     this.db.exec(`
+      DELETE FROM inventory_cost_allocations;
+      DELETE FROM inventory_batch_issue_allocations;
+      DELETE FROM inventory_cost_migration_issues;
+      DELETE FROM inventory_cost_layers;
+      DELETE FROM inventory_cost_transactions;
+      DELETE FROM activity_inventory_policies;
       DELETE FROM invoice_return_items;
       DELETE FROM invoice_returns;
       DELETE FROM purchase_return_items;
@@ -6038,10 +6069,10 @@ export class StoreDatabase {
           `INSERT INTO store_settings (
             id, store_name, activity_id, phone, address, tax_number, receipt_footer,
             license_key, payment_config_json, mysql_config_json, role_permissions_json,
-            vat_percent, allow_negative_stock, auto_print_after_sale, require_login_on_start,
+            vat_percent, allow_negative_stock, allow_duplicate_invoice_items, auto_print_after_sale, require_login_on_start,
             print_template_json, loyalty_config_json, auth_secret, skip_demo_seed, setup_completed,
             custom_activities_json
-          ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+          ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 1, ?, ?)`
         )
         .run(
           storeName,

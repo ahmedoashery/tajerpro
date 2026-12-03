@@ -19,6 +19,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePrint } from '../context/PrintContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useDataTablePrefs, type DataTableColumnSpec } from '../hooks/useDataTablePrefs';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useSectionPrefs, type SectionDefinition } from '../hooks/useSectionPrefs';
 import type {
@@ -35,11 +36,13 @@ import { exportWorkbookXlsx } from '../utils/exportUtils';
 import { formatDateTimeAr, formatEGP, formatNum } from '../utils/formatters';
 import { NewPurchaseModal } from './purchases/NewPurchaseModal';
 import { PurchaseReturnModal } from './purchases/PurchaseReturnModal';
+import { DataTableCustomizer } from './ui/DataTableCustomizer';
 import {
   ActiveExcelFiltersBar,
   type ExcelColumnDef,
   ExcelColumnHeader,
   InfiniteTableFooter,
+  ResizableColumnTh,
   useExcelTableFilter,
 } from './ui/ExcelColumnFilter';
 import { RowContextMenu, type RowContextMenuState } from './ui/RowContextMenu';
@@ -157,6 +160,18 @@ export function PurchasesView({
   );
 
   const excel = useExcelTableFilter(preSearched, excelColumns);
+
+  const tableColumnSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'number', label: 'رقم التوريد', locked: true, filterable: true, minWidth: 130 },
+      { key: 'supplier', label: 'المورد', filterable: true, minWidth: 140 },
+      { key: 'source', label: 'السداد', filterable: true, minWidth: 120 },
+      { key: 'total', label: 'الإجمالي', filterable: true, minWidth: 110 },
+      { key: 'debt', label: 'الآجل', filterable: true, minWidth: 100 },
+    ],
+    []
+  );
+  const tablePrefs = useDataTablePrefs('purchases_master', tableColumnSpecs);
 
   const {
     visibleItems: visiblePurchases,
@@ -470,27 +485,30 @@ export function PurchasesView({
               className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-3 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-xs dark:bg-slate-800">
-            {(
-              [
-                ['all', 'كل الفواتير'],
-                ['unpaid', 'آجل متبقي'],
-                ['paid', 'مسددة بالكامل'],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setDebtFilter(id)}
-                className={`rounded-md px-3 py-1.5 font-semibold transition-colors ${
-                  debtFilter === id
-                    ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <DataTableCustomizer controller={tablePrefs} compact />
+            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-xs dark:bg-slate-800">
+              {(
+                [
+                  ['all', 'كل الفواتير'],
+                  ['unpaid', 'آجل متبقي'],
+                  ['paid', 'مسددة بالكامل'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setDebtFilter(id)}
+                  className={`rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                    debtFilter === id
+                      ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
         <ActiveExcelFiltersBar
@@ -512,7 +530,12 @@ export function PurchasesView({
             <table className="w-full text-right text-xs">
               <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                 <tr>
-                  <th className="px-3 py-2.5">
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('number')}
+                    minWidth={130}
+                    onWidthChange={(w) => tablePrefs.setWidth('number', w)}
+                    className="px-3 py-2.5"
+                  >
                     <ExcelColumnHeader
                       columnKey="number"
                       label="رقم التوريد"
@@ -521,58 +544,91 @@ export function PurchasesView({
                       sortDirection={excel.sortState.columnKey === 'number' ? excel.sortState.direction : null}
                       onSort={(dir) => excel.setColumnSort('number', dir)}
                       onApplyFilter={(vals) => excel.applyColumnFilter('number', vals)}
+                      showFilterButton={tablePrefs.isFilterShown('number')}
                     />
-                  </th>
-                  <th className="px-3 py-2.5">
-                    <ExcelColumnHeader
-                      columnKey="supplier"
-                      label="المورد"
-                      options={excel.getColumnOptions('supplier')}
-                      activeFilterValues={excel.columnFilters.supplier}
-                      sortDirection={excel.sortState.columnKey === 'supplier' ? excel.sortState.direction : null}
-                      onSort={(dir) => excel.setColumnSort('supplier', dir)}
-                      onApplyFilter={(vals) => excel.applyColumnFilter('supplier', vals)}
-                    />
-                  </th>
-                  <th className="px-3 py-2.5">
-                    <ExcelColumnHeader
-                      columnKey="source"
-                      label="السداد"
-                      options={excel.getColumnOptions('source')}
-                      activeFilterValues={excel.columnFilters.source}
-                      sortDirection={excel.sortState.columnKey === 'source' ? excel.sortState.direction : null}
-                      onSort={(dir) => excel.setColumnSort('source', dir)}
-                      onApplyFilter={(vals) => excel.applyColumnFilter('source', vals)}
-                    />
-                  </th>
-                  <th className="px-3 py-2.5">
-                    <ExcelColumnHeader
-                      columnKey="total"
-                      label="الإجمالي"
-                      options={excel.getColumnOptions('total')}
-                      activeFilterValues={excel.columnFilters.total}
-                      sortDirection={excel.sortState.columnKey === 'total' ? excel.sortState.direction : null}
-                      onSort={(dir) => excel.setColumnSort('total', dir)}
-                      onApplyFilter={(vals) => excel.applyColumnFilter('total', vals)}
-                    />
-                  </th>
-                  <th className="px-3 py-2.5">
-                    <ExcelColumnHeader
-                      columnKey="debt"
-                      label="الآجل"
-                      options={excel.getColumnOptions('debt')}
-                      activeFilterValues={excel.columnFilters.debt}
-                      sortDirection={excel.sortState.columnKey === 'debt' ? excel.sortState.direction : null}
-                      onSort={(dir) => excel.setColumnSort('debt', dir)}
-                      onApplyFilter={(vals) => excel.applyColumnFilter('debt', vals)}
-                    />
-                  </th>
+                  </ResizableColumnTh>
+                  {tablePrefs.isVisible('supplier') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('supplier')}
+                      minWidth={140}
+                      onWidthChange={(w) => tablePrefs.setWidth('supplier', w)}
+                      className="px-3 py-2.5"
+                    >
+                      <ExcelColumnHeader
+                        columnKey="supplier"
+                        label="المورد"
+                        options={excel.getColumnOptions('supplier')}
+                        activeFilterValues={excel.columnFilters.supplier}
+                        sortDirection={excel.sortState.columnKey === 'supplier' ? excel.sortState.direction : null}
+                        onSort={(dir) => excel.setColumnSort('supplier', dir)}
+                        onApplyFilter={(vals) => excel.applyColumnFilter('supplier', vals)}
+                        showFilterButton={tablePrefs.isFilterShown('supplier')}
+                      />
+                    </ResizableColumnTh>
+                  )}
+                  {tablePrefs.isVisible('source') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('source')}
+                      minWidth={120}
+                      onWidthChange={(w) => tablePrefs.setWidth('source', w)}
+                      className="px-3 py-2.5"
+                    >
+                      <ExcelColumnHeader
+                        columnKey="source"
+                        label="السداد"
+                        options={excel.getColumnOptions('source')}
+                        activeFilterValues={excel.columnFilters.source}
+                        sortDirection={excel.sortState.columnKey === 'source' ? excel.sortState.direction : null}
+                        onSort={(dir) => excel.setColumnSort('source', dir)}
+                        onApplyFilter={(vals) => excel.applyColumnFilter('source', vals)}
+                        showFilterButton={tablePrefs.isFilterShown('source')}
+                      />
+                    </ResizableColumnTh>
+                  )}
+                  {tablePrefs.isVisible('total') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('total')}
+                      minWidth={110}
+                      onWidthChange={(w) => tablePrefs.setWidth('total', w)}
+                      className="px-3 py-2.5"
+                    >
+                      <ExcelColumnHeader
+                        columnKey="total"
+                        label="الإجمالي"
+                        options={excel.getColumnOptions('total')}
+                        activeFilterValues={excel.columnFilters.total}
+                        sortDirection={excel.sortState.columnKey === 'total' ? excel.sortState.direction : null}
+                        onSort={(dir) => excel.setColumnSort('total', dir)}
+                        onApplyFilter={(vals) => excel.applyColumnFilter('total', vals)}
+                        showFilterButton={tablePrefs.isFilterShown('total')}
+                      />
+                    </ResizableColumnTh>
+                  )}
+                  {tablePrefs.isVisible('debt') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('debt')}
+                      minWidth={100}
+                      onWidthChange={(w) => tablePrefs.setWidth('debt', w)}
+                      className="px-3 py-2.5"
+                    >
+                      <ExcelColumnHeader
+                        columnKey="debt"
+                        label="الآجل"
+                        options={excel.getColumnOptions('debt')}
+                        activeFilterValues={excel.columnFilters.debt}
+                        sortDirection={excel.sortState.columnKey === 'debt' ? excel.sortState.direction : null}
+                        onSort={(dir) => excel.setColumnSort('debt', dir)}
+                        onApplyFilter={(vals) => excel.applyColumnFilter('debt', vals)}
+                        showFilterButton={tablePrefs.isFilterShown('debt')}
+                      />
+                    </ResizableColumnTh>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {visiblePurchases.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-10 text-center text-slate-500">
+                    <td colSpan={Math.max(1, tablePrefs.visibleColumnsCount)} className="px-4 py-10 text-center text-slate-500">
                       لا توجد فواتير مشتريات مطابقة للبحث أو التصفية.
                     </td>
                   </tr>
@@ -601,26 +657,34 @@ export function PurchasesView({
                           </div>
                           <div className="text-[11px] text-slate-400">{formatDateTimeAr(p.createdAt)}</div>
                         </td>
-                        <td className="px-3 py-3">
-                          <div className="font-semibold text-slate-800 dark:text-slate-100">
-                            {p.supplierName}
-                          </div>
-                          <div className="text-[11px] text-slate-400">
-                            {p.items.length} أصناف {p.supplierInvoiceRef ? `· مرجع ${p.supplierInvoiceRef}` : ''}
-                            {retTotal > 0 ? ` · مرتجع ${formatEGP(retTotal)}` : ''}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3 text-slate-600 dark:text-slate-300">
-                          {SOURCE_LABELS[p.paymentSource]}
-                        </td>
-                        <td className="px-3 py-3 font-mono-num font-bold text-slate-900 dark:text-white">
-                          {canViewCosts ? formatEGP(p.grandTotal) : 'مقيد'}
-                        </td>
-                        <td className="px-3 py-3 font-mono-num font-semibold">
-                          <span className={p.remainingDebt > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600'}>
-                            {p.remainingDebt > 0 ? formatEGP(p.remainingDebt) : 'مسددة'}
-                          </span>
-                        </td>
+                        {tablePrefs.isVisible('supplier') && (
+                          <td className="px-3 py-3">
+                            <div className="font-semibold text-slate-800 dark:text-slate-100">
+                              {p.supplierName}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              {p.items.length} أصناف {p.supplierInvoiceRef ? `· مرجع ${p.supplierInvoiceRef}` : ''}
+                              {retTotal > 0 ? ` · مرتجع ${formatEGP(retTotal)}` : ''}
+                            </div>
+                          </td>
+                        )}
+                        {tablePrefs.isVisible('source') && (
+                          <td className="px-3 py-3 text-slate-600 dark:text-slate-300">
+                            {SOURCE_LABELS[p.paymentSource]}
+                          </td>
+                        )}
+                        {tablePrefs.isVisible('total') && (
+                          <td className="px-3 py-3 font-mono-num font-bold text-slate-900 dark:text-white">
+                            {canViewCosts ? formatEGP(p.grandTotal) : 'مقيد'}
+                          </td>
+                        )}
+                        {tablePrefs.isVisible('debt') && (
+                          <td className="px-3 py-3 font-mono-num font-semibold">
+                            <span className={p.remainingDebt > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600'}>
+                              {p.remainingDebt > 0 ? formatEGP(p.remainingDebt) : 'مسددة'}
+                            </span>
+                          </td>
+                        )}
                       </tr>
                     );
                   })

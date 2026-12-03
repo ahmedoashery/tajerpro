@@ -1,4 +1,5 @@
 import {
+  Copy,
   Edit3,
   Eye,
   FileDown,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { usePrint } from '../../context/PrintContext';
+import { useDataTablePrefs, type DataTableColumnSpec } from '../../hooks/useDataTablePrefs';
 import type {
   EquityDrawing,
   EquityPartner,
@@ -24,6 +26,8 @@ import type {
 } from '../../shared/types';
 import { exportWorkbookXlsx } from '../../utils/exportUtils';
 import { formatDateTimeAr, formatEGP } from '../../utils/formatters';
+import { DataTableCustomizer } from '../ui/DataTableCustomizer';
+import { ResizableColumnTh } from '../ui/ExcelColumnFilter';
 import { RowContextMenu, type RowContextMenuState } from '../ui/RowContextMenu';
 
 interface EquityPartnersTabProps {
@@ -63,6 +67,36 @@ export function EquityPartnersTab({
   const eq = report.equityDistribution;
   const [statementRow, setStatementRow] = useState<EquityPartnerDistributionRow | null>(null);
   const [contextMenu, setContextMenu] = useState<RowContextMenuState<EquityPartnerDistributionRow> | null>(null);
+  const [drawingContextMenu, setDrawingContextMenu] = useState<RowContextMenuState<EquityDrawing> | null>(null);
+
+  const distSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'partner', label: 'الشريك', locked: true, minWidth: 150 },
+      { key: 'capital', label: 'رأس المال', minWidth: 110 },
+      { key: 'sharePct', label: 'النسبة %', minWidth: 85 },
+      ...(canViewProfits ? [{ key: 'periodProfit', label: 'حصة ربح الفترة', minWidth: 120 }] : []),
+      { key: 'periodDrawings', label: 'مسحوبات الفترة', minWidth: 115 },
+      ...(canViewProfits ? [{ key: 'allTimeProfit', label: 'إجمالي الأرباح التراكمية', minWidth: 135 }] : []),
+      { key: 'allTimeDrawings', label: 'إجمالي المسحوبات', minWidth: 115 },
+      ...(canViewProfits ? [{ key: 'netPayable', label: 'صافي المستحق للشريك', minWidth: 135 }] : []),
+      { key: 'actions', label: 'إجراءات وكشف حساب', locked: true, minWidth: 165 },
+    ],
+    [canViewProfits]
+  );
+  const distPrefs = useDataTablePrefs('report_equity_partners', distSpecs);
+
+  const drawingsSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'createdAt', label: 'التاريخ', locked: true, minWidth: 130 },
+      { key: 'partnerName', label: 'الشريك', minWidth: 130 },
+      { key: 'type', label: 'نوع الحركة', minWidth: 115 },
+      { key: 'treasuryName', label: 'الخزينة', minWidth: 115 },
+      { key: 'amount', label: 'المبلغ', minWidth: 110 },
+      { key: 'notes', label: 'المسؤول / الملاحظات', minWidth: 150 },
+    ],
+    []
+  );
+  const drawingsPrefs = useDataTablePrefs('report_equity_drawings', drawingsSpecs);
 
   const [partnerModalOpen, setPartnerModalOpen] = useState(false);
   const [editingPartner, setEditingPartner] = useState<EquityPartner | null>(null);
@@ -343,31 +377,52 @@ export function EquityPartnersTab({
 
       {/* Partner Profit Distribution Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800 flex items-center justify-between">
+        <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
             جدول توزيع حصص الأرباح وأرصدة الشركاء
           </h3>
-          <span className="text-xs text-slate-500">يتم جبر فروق القروش على الشريك الأخير</span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-500">يتم جبر فروق القروش على الشريك الأخير</span>
+            <DataTableCustomizer controller={distPrefs} compact />
+          </div>
         </div>
         <div className="overflow-auto max-h-[420px]">
           <table className="w-full text-right text-xs sm:text-sm">
             <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
               <tr>
-                <th className="px-4 py-3">الشريك</th>
-                <th className="px-4 py-3">رأس المال</th>
-                <th className="px-4 py-3 text-center">النسبة %</th>
-                {canViewProfits && <th className="px-4 py-3">حصة ربح الفترة</th>}
-                <th className="px-4 py-3">مسحوبات الفترة</th>
-                {canViewProfits && <th className="px-4 py-3">إجمالي الأرباح التراكمية</th>}
-                <th className="px-4 py-3">إجمالي المسحوبات</th>
-                {canViewProfits && <th className="px-4 py-3">صافي المستحق للشريك</th>}
-                <th className="px-4 py-3">إجراءات وكشف حساب</th>
+                {distPrefs.isVisible('partner') && (
+                  <ResizableColumnTh width={distPrefs.getWidth('partner')} minWidth={150} onWidthChange={(w) => distPrefs.setWidth('partner', w)} className="px-4 py-3">الشريك</ResizableColumnTh>
+                )}
+                {distPrefs.isVisible('capital') && (
+                  <ResizableColumnTh width={distPrefs.getWidth('capital')} minWidth={110} onWidthChange={(w) => distPrefs.setWidth('capital', w)} className="px-4 py-3">رأس المال</ResizableColumnTh>
+                )}
+                {distPrefs.isVisible('sharePct') && (
+                  <ResizableColumnTh width={distPrefs.getWidth('sharePct')} minWidth={85} onWidthChange={(w) => distPrefs.setWidth('sharePct', w)} className="px-4 py-3 text-center">النسبة %</ResizableColumnTh>
+                )}
+                {canViewProfits && distPrefs.isVisible('periodProfit') && (
+                  <ResizableColumnTh width={distPrefs.getWidth('periodProfit')} minWidth={120} onWidthChange={(w) => distPrefs.setWidth('periodProfit', w)} className="px-4 py-3">حصة ربح الفترة</ResizableColumnTh>
+                )}
+                {distPrefs.isVisible('periodDrawings') && (
+                  <ResizableColumnTh width={distPrefs.getWidth('periodDrawings')} minWidth={115} onWidthChange={(w) => distPrefs.setWidth('periodDrawings', w)} className="px-4 py-3">مسحوبات الفترة</ResizableColumnTh>
+                )}
+                {canViewProfits && distPrefs.isVisible('allTimeProfit') && (
+                  <ResizableColumnTh width={distPrefs.getWidth('allTimeProfit')} minWidth={135} onWidthChange={(w) => distPrefs.setWidth('allTimeProfit', w)} className="px-4 py-3">إجمالي الأرباح التراكمية</ResizableColumnTh>
+                )}
+                {distPrefs.isVisible('allTimeDrawings') && (
+                  <ResizableColumnTh width={distPrefs.getWidth('allTimeDrawings')} minWidth={115} onWidthChange={(w) => distPrefs.setWidth('allTimeDrawings', w)} className="px-4 py-3">إجمالي المسحوبات</ResizableColumnTh>
+                )}
+                {canViewProfits && distPrefs.isVisible('netPayable') && (
+                  <ResizableColumnTh width={distPrefs.getWidth('netPayable')} minWidth={135} onWidthChange={(w) => distPrefs.setWidth('netPayable', w)} className="px-4 py-3">صافي المستحق للشريك</ResizableColumnTh>
+                )}
+                {distPrefs.isVisible('actions') && (
+                  <ResizableColumnTh width={distPrefs.getWidth('actions')} minWidth={165} onWidthChange={(w) => distPrefs.setWidth('actions', w)} className="px-4 py-3">إجراءات وكشف حساب</ResizableColumnTh>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-xs text-slate-500">
+                  <td colSpan={Math.max(1, distPrefs.visibleColumnsCount)} className="px-4 py-8 text-center text-xs text-slate-500">
                     لا يوجد شركاء مسجلون حالياً.
                   </td>
                 </tr>
@@ -383,36 +438,46 @@ export function EquityPartnersTab({
                       !r.partner.active ? 'opacity-55' : ''
                     }`}
                   >
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900 dark:text-white">{r.partner.name}</div>
-                      <div className="text-[11px] text-slate-500">
-                        {r.partner.roleTitle}
-                        {!r.partner.active ? ' · معطل' : ''}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 font-mono-num">
-                      {formatEGP(r.partner.capitalContribution)}
-                    </td>
-                    <td className="px-4 py-3 text-center font-mono-num font-bold text-slate-900 dark:text-white">
-                      {r.partner.profitSharePercent}%
-                    </td>
-                    {canViewProfits && (
+                    {distPrefs.isVisible('partner') && (
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900 dark:text-white">{r.partner.name}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {r.partner.roleTitle}
+                          {!r.partner.active ? ' · معطل' : ''}
+                        </div>
+                      </td>
+                    )}
+                    {distPrefs.isVisible('capital') && (
+                      <td className="px-4 py-3 font-mono-num">
+                        {formatEGP(r.partner.capitalContribution)}
+                      </td>
+                    )}
+                    {distPrefs.isVisible('sharePct') && (
+                      <td className="px-4 py-3 text-center font-mono-num font-bold text-slate-900 dark:text-white">
+                        {r.partner.profitSharePercent}%
+                      </td>
+                    )}
+                    {canViewProfits && distPrefs.isVisible('periodProfit') && (
                       <td className="px-4 py-3 font-mono-num font-bold text-emerald-600 dark:text-emerald-400">
                         {formatEGP(r.periodProfitShare)}
                       </td>
                     )}
-                    <td className="px-4 py-3 font-mono-num text-rose-600 dark:text-rose-400">
-                      {formatEGP(r.periodDrawings)}
-                    </td>
-                    {canViewProfits && (
+                    {distPrefs.isVisible('periodDrawings') && (
+                      <td className="px-4 py-3 font-mono-num text-rose-600 dark:text-rose-400">
+                        {formatEGP(r.periodDrawings)}
+                      </td>
+                    )}
+                    {canViewProfits && distPrefs.isVisible('allTimeProfit') && (
                       <td className="px-4 py-3 font-mono-num text-slate-700 dark:text-slate-300">
                         {formatEGP(r.allTimeProfitShareEstimate)}
                       </td>
                     )}
-                    <td className="px-4 py-3 font-mono-num text-rose-600 dark:text-rose-400">
-                      {formatEGP(r.allTimeDrawings)}
-                    </td>
-                    {canViewProfits && (
+                    {distPrefs.isVisible('allTimeDrawings') && (
+                      <td className="px-4 py-3 font-mono-num text-rose-600 dark:text-rose-400">
+                        {formatEGP(r.allTimeDrawings)}
+                      </td>
+                    )}
+                    {canViewProfits && distPrefs.isVisible('netPayable') && (
                       <td
                         className={`px-4 py-3 font-mono-num font-extrabold ${
                           r.netPayableBalance >= 0
@@ -423,6 +488,7 @@ export function EquityPartnersTab({
                         {formatEGP(r.netPayableBalance)}
                       </td>
                     )}
+                    {distPrefs.isVisible('actions') && (
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-1">
                           <button
@@ -476,6 +542,7 @@ export function EquityPartnersTab({
                           )}
                         </div>
                       </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -486,55 +553,87 @@ export function EquityPartnersTab({
 
       {/* Drawings & Capital Ledger */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800 flex items-center justify-between">
+        <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800 flex items-center justify-between gap-2">
           <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
             سجل مسحوبات وتسويات الشركاء ({drawingsList.length})
           </h3>
+          <DataTableCustomizer controller={drawingsPrefs} compact />
         </div>
         <div className="overflow-auto max-h-[420px]">
           <table className="w-full text-right text-xs">
             <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
               <tr>
-                <th className="px-4 py-2.5">التاريخ</th>
-                <th className="px-4 py-2.5">الشريك</th>
-                <th className="px-4 py-2.5">نوع الحركة</th>
-                <th className="px-4 py-2.5">الخزينة</th>
-                <th className="px-4 py-2.5">المبلغ</th>
-                <th className="px-4 py-2.5">المسؤول / الملاحظات</th>
+                {drawingsPrefs.isVisible('createdAt') && (
+                  <ResizableColumnTh width={drawingsPrefs.getWidth('createdAt')} minWidth={130} onWidthChange={(w) => drawingsPrefs.setWidth('createdAt', w)} className="px-4 py-2.5">التاريخ</ResizableColumnTh>
+                )}
+                {drawingsPrefs.isVisible('partnerName') && (
+                  <ResizableColumnTh width={drawingsPrefs.getWidth('partnerName')} minWidth={130} onWidthChange={(w) => drawingsPrefs.setWidth('partnerName', w)} className="px-4 py-2.5">الشريك</ResizableColumnTh>
+                )}
+                {drawingsPrefs.isVisible('type') && (
+                  <ResizableColumnTh width={drawingsPrefs.getWidth('type')} minWidth={115} onWidthChange={(w) => drawingsPrefs.setWidth('type', w)} className="px-4 py-2.5">نوع الحركة</ResizableColumnTh>
+                )}
+                {drawingsPrefs.isVisible('treasuryName') && (
+                  <ResizableColumnTh width={drawingsPrefs.getWidth('treasuryName')} minWidth={115} onWidthChange={(w) => drawingsPrefs.setWidth('treasuryName', w)} className="px-4 py-2.5">الخزينة</ResizableColumnTh>
+                )}
+                {drawingsPrefs.isVisible('amount') && (
+                  <ResizableColumnTh width={drawingsPrefs.getWidth('amount')} minWidth={110} onWidthChange={(w) => drawingsPrefs.setWidth('amount', w)} className="px-4 py-2.5">المبلغ</ResizableColumnTh>
+                )}
+                {drawingsPrefs.isVisible('notes') && (
+                  <ResizableColumnTh width={drawingsPrefs.getWidth('notes')} minWidth={150} onWidthChange={(w) => drawingsPrefs.setWidth('notes', w)} className="px-4 py-2.5">المسؤول / الملاحظات</ResizableColumnTh>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {drawingsList.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                  <td colSpan={Math.max(1, drawingsPrefs.visibleColumnsCount)} className="px-4 py-6 text-center text-slate-500">
                     لا توجد مسحوبات أو تسويات مسجلة في هذه الفترة.
                   </td>
                 </tr>
               ) : (
                 drawingsList.map((d) => (
-                  <tr key={d.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                    <td className="px-4 py-2.5 font-mono-num text-slate-500">
-                      {formatDateTimeAr(d.createdAt)}
-                    </td>
-                    <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">
-                      {d.partnerName}
-                    </td>
-                    <td className="px-4 py-2.5">{DRAWING_TYPE_LABELS[d.type]}</td>
-                    <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">
-                      {d.treasuryName || '—'}
-                    </td>
-                    <td
-                      className={`px-4 py-2.5 font-mono-num font-bold ${
-                        d.type === 'capital_add' ? 'text-emerald-600' : 'text-rose-600'
-                      }`}
-                    >
-                      {d.type === 'capital_add' ? '+' : '-'}
-                      {formatEGP(d.amount)}
-                    </td>
-                    <td className="px-4 py-2.5 text-slate-500">
-                      {d.actorName}
-                      {d.notes ? ` · ${d.notes}` : ''}
-                    </td>
+                  <tr
+                    key={d.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setDrawingContextMenu({ x: e.clientX, y: e.clientY, data: d });
+                    }}
+                    className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                  >
+                    {drawingsPrefs.isVisible('createdAt') && (
+                      <td className="px-4 py-2.5 font-mono-num text-slate-500">
+                        {formatDateTimeAr(d.createdAt)}
+                      </td>
+                    )}
+                    {drawingsPrefs.isVisible('partnerName') && (
+                      <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">
+                        {d.partnerName}
+                      </td>
+                    )}
+                    {drawingsPrefs.isVisible('type') && (
+                      <td className="px-4 py-2.5">{DRAWING_TYPE_LABELS[d.type]}</td>
+                    )}
+                    {drawingsPrefs.isVisible('treasuryName') && (
+                      <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">
+                        {d.treasuryName || '—'}
+                      </td>
+                    )}
+                    {drawingsPrefs.isVisible('amount') && (
+                      <td
+                        className={`px-4 py-2.5 font-mono-num font-bold ${
+                          d.type === 'capital_add' ? 'text-emerald-600' : 'text-rose-600'
+                        }`}
+                      >
+                        {d.type === 'capital_add' ? '+' : '-'}
+                        {formatEGP(d.amount)}
+                      </td>
+                    )}
+                    {drawingsPrefs.isVisible('notes') && (
+                      <td className="px-4 py-2.5 text-slate-500">
+                        {d.actorName}
+                        {d.notes ? ` · ${d.notes}` : ''}
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -542,6 +641,37 @@ export function EquityPartnersTab({
           </table>
         </div>
       </div>
+
+      {drawingContextMenu && (
+        <RowContextMenu
+          x={drawingContextMenu.x}
+          y={drawingContextMenu.y}
+          title={drawingContextMenu.data.partnerName}
+          subtitle={`${DRAWING_TYPE_LABELS[drawingContextMenu.data.type]} · ${formatEGP(drawingContextMenu.data.amount)}`}
+          onClose={() => setDrawingContextMenu(null)}
+          items={[
+            {
+              id: 'open-partner-statement',
+              label: 'فتح كشف حساب الشريك',
+              icon: <FileText className="h-3.5 w-3.5" />,
+              onClick: () => {
+                const match = rows.find((r) => r.partner.id === drawingContextMenu.data.partnerId);
+                if (match) setStatementRow(match);
+              },
+            },
+            {
+              id: 'copy-drawing',
+              label: 'نسخ تفاصيل الحركة',
+              icon: <Copy className="h-3.5 w-3.5" />,
+              onClick: () => {
+                const d = drawingContextMenu.data;
+                const text = `${d.partnerName} | ${DRAWING_TYPE_LABELS[d.type]} | ${formatEGP(d.amount)} | ${d.treasuryName || '—'} | ${formatDateTimeAr(d.createdAt)}`;
+                navigator.clipboard?.writeText(text).catch(() => undefined);
+              },
+            },
+          ]}
+        />
+      )}
 
       {/* Add/Edit Partner Modal */}
       {partnerModalOpen && (

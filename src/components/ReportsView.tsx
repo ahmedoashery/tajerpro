@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePrint } from '../context/PrintContext';
+import { useDataTablePrefs, type DataTableColumnSpec } from '../hooks/useDataTablePrefs';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useSectionPrefs } from '../hooks/useSectionPrefs';
@@ -55,11 +56,13 @@ import { ScheduledReportsTab } from './reports/ScheduledReportsTab';
 import { SlowMovingTurnoverTab } from './reports/SlowMovingTurnoverTab';
 import { WhatIfAnalysisTab } from './reports/WhatIfAnalysisTab';
 import { ItemInquiryTab } from './reports/ItemInquiryTab';
+import { DataTableCustomizer } from './ui/DataTableCustomizer';
 import {
   ActiveExcelFiltersBar,
   type ExcelColumnDef,
   ExcelColumnHeader,
   InfiniteTableFooter,
+  ResizableColumnTh,
   useExcelTableFilter,
 } from './ui/ExcelColumnFilter';
 import { RowContextMenu, type RowContextMenuState } from './ui/RowContextMenu';
@@ -137,6 +140,7 @@ export function ReportsView({
   const [invStatusFilter, setInvStatusFilter] = useState<'all' | 'available' | 'low' | 'overstock' | 'out'>('all');
   const [tableSearch, setTableSearch] = useState('');
   const debouncedTableSearch = useDebouncedValue(tableSearch, 200);
+  const [itemInquirySearchReq, setItemInquirySearchReq] = useState<{ query: string; seq: number } | null>(null);
 
   const [report, setReport] = useState<ReportsPayload | null>(null);
   const [customReportResult, setCustomReportResult] = useState<CustomReportTabularResult | null>(null);
@@ -146,6 +150,7 @@ export function ReportsView({
   const [contextMenu, setContextMenu] = useState<RowContextMenuState<
     | { table: 'profit'; row: ReportsPayload['productProfitRows'][number] }
     | { table: 'inv'; row: ReportsPayload['inventoryReport']['rows'][number] }
+    | { table: 'treasury'; row: TreasuryAccount }
   > | null>(null);
 
   const profitTableScrollRef = useRef<HTMLDivElement>(null);
@@ -730,6 +735,25 @@ export function ReportsView({
   );
 
   const profitExcel = useExcelTableFilter(baseProfitRows, profitColumns);
+  const profitTableSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'productName', label: 'الصنف', locked: true, filterable: true, minWidth: 160 },
+      { key: 'activityId', label: 'النشاط', filterable: true, minWidth: 110 },
+      { key: 'qtySold', label: 'الكمية المباعة', filterable: true, minWidth: 105 },
+      { key: 'revenue', label: 'إجمالي البيع', filterable: true, minWidth: 115 },
+      ...(canViewProfits
+        ? [
+            { key: 'historicalCost', label: 'التكلفة التاريخية', minWidth: 120 },
+            { key: 'historicalProfit', label: 'صافي الربح التاريخي', minWidth: 125 },
+            { key: 'marginPercent', label: 'الهامش', minWidth: 85 },
+          ]
+        : []),
+      { key: 'priceBatchCount', label: 'الشرائح السعرية', filterable: true, minWidth: 130 },
+    ],
+    [canViewProfits]
+  );
+  const profitTablePrefs = useDataTablePrefs('report_product_profit', profitTableSpecs);
+
   const profitScroll = useInfiniteScroll(profitExcel.filteredRows, {
     batchSize: 15,
     rootRef: profitTableScrollRef,
@@ -779,6 +803,20 @@ export function ReportsView({
   );
 
   const invExcel = useExcelTableFilter(baseInvRows, invColumns);
+  const invTableSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'productName', label: 'الصنف', locked: true, filterable: true, minWidth: 160 },
+      { key: 'activityId', label: 'النشاط', filterable: true, minWidth: 110 },
+      { key: 'stockQty', label: 'المتاح حالياً', filterable: true, minWidth: 110 },
+      { key: 'limits', label: 'الحد الأدنى / الأقصى', minWidth: 135 },
+      { key: 'status', label: 'حالة المخزون', filterable: true, minWidth: 105 },
+      ...(canViewProfits ? [{ key: 'stockValueAtCost', label: 'قيمة البضاعة بالتكلفة', minWidth: 135 }] : []),
+      { key: 'stockValueAtSale', label: 'القيمة بسعر البيع', filterable: true, minWidth: 130 },
+    ],
+    [canViewProfits]
+  );
+  const invTablePrefs = useDataTablePrefs('report_inventory_health', invTableSpecs);
+
   const invScroll = useInfiniteScroll(invExcel.filteredRows, {
     batchSize: 15,
     rootRef: invTableScrollRef,
@@ -1034,7 +1072,11 @@ export function ReportsView({
       )}
 
       {subTab === 'item_inquiry' && (
-        <ItemInquiryTab products={products} canViewProfits={canViewProfits} />
+        <ItemInquiryTab
+          products={products}
+          canViewProfits={canViewProfits}
+          requestedSearch={itemInquirySearchReq}
+        />
       )}
 
       {report && (
@@ -1277,8 +1319,11 @@ export function ReportsView({
                     </button>
                   )}
                 </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">
-                  يحسب الربح بتاريخ الفاتورة دون تأثر بتغييرات الأسعار اللاحقة (انقر بالزر الأيمن لخيارات الصنف)
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    يحسب الربح بتاريخ الفاتورة دون تأثر بتغييرات الأسعار اللاحقة
+                  </span>
+                  <DataTableCustomizer controller={profitTablePrefs} compact />
                 </div>
               </div>
 
@@ -1297,84 +1342,151 @@ export function ReportsView({
                   <table className="w-full text-right text-sm">
                     <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                       <tr>
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="productName"
-                            label="الصنف"
-                            options={profitExcel.getColumnOptions('productName')}
-                            activeFilterValues={profitExcel.columnFilters['productName']}
-                            sortDirection={
-                              profitExcel.sortState.columnKey === 'productName'
-                                ? profitExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => profitExcel.applyColumnFilter('productName', v)}
-                            onSort={(d) => profitExcel.setColumnSort('productName', d)}
-                          />
-                        </th>
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="activityId"
-                            label="النشاط"
-                            options={profitExcel.getColumnOptions('activityId')}
-                            activeFilterValues={profitExcel.columnFilters['activityId']}
-                            sortDirection={
-                              profitExcel.sortState.columnKey === 'activityId'
-                                ? profitExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => profitExcel.applyColumnFilter('activityId', v)}
-                            onSort={(d) => profitExcel.setColumnSort('activityId', d)}
-                          />
-                        </th>
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="qtySold"
-                            label="الكمية المباعة"
-                            options={profitExcel.getColumnOptions('qtySold')}
-                            activeFilterValues={profitExcel.columnFilters['qtySold']}
-                            sortDirection={
-                              profitExcel.sortState.columnKey === 'qtySold'
-                                ? profitExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => profitExcel.applyColumnFilter('qtySold', v)}
-                            onSort={(d) => profitExcel.setColumnSort('qtySold', d)}
-                          />
-                        </th>
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="revenue"
-                            label="إجمالي البيع"
-                            options={profitExcel.getColumnOptions('revenue')}
-                            activeFilterValues={profitExcel.columnFilters['revenue']}
-                            sortDirection={
-                              profitExcel.sortState.columnKey === 'revenue'
-                                ? profitExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => profitExcel.applyColumnFilter('revenue', v)}
-                            onSort={(d) => profitExcel.setColumnSort('revenue', d)}
-                          />
-                        </th>
-                        {canViewProfits && <th className="px-4 py-3">التكلفة التاريخية</th>}
-                        {canViewProfits && <th className="px-4 py-3">صافي الربح التاريخي</th>}
-                        {canViewProfits && <th className="px-4 py-3">الهامش</th>}
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="priceBatchCount"
-                            label="الشرائح السعرية"
-                            options={profitExcel.getColumnOptions('priceBatchCount')}
-                            activeFilterValues={profitExcel.columnFilters['priceBatchCount']}
-                            sortDirection={
-                              profitExcel.sortState.columnKey === 'priceBatchCount'
-                                ? profitExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => profitExcel.applyColumnFilter('priceBatchCount', v)}
-                            onSort={(d) => profitExcel.setColumnSort('priceBatchCount', d)}
-                          />
-                        </th>
+                        {profitTablePrefs.isVisible('productName') && (
+                          <ResizableColumnTh
+                            width={profitTablePrefs.getWidth('productName')}
+                            minWidth={160}
+                            onWidthChange={(w) => profitTablePrefs.setWidth('productName', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="productName"
+                              label="الصنف"
+                              options={profitExcel.getColumnOptions('productName')}
+                              activeFilterValues={profitExcel.columnFilters['productName']}
+                              sortDirection={
+                                profitExcel.sortState.columnKey === 'productName'
+                                  ? profitExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={profitTablePrefs.isFilterShown('productName')}
+                              onApplyFilter={(v) => profitExcel.applyColumnFilter('productName', v)}
+                              onSort={(d) => profitExcel.setColumnSort('productName', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {profitTablePrefs.isVisible('activityId') && (
+                          <ResizableColumnTh
+                            width={profitTablePrefs.getWidth('activityId')}
+                            minWidth={110}
+                            onWidthChange={(w) => profitTablePrefs.setWidth('activityId', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="activityId"
+                              label="النشاط"
+                              options={profitExcel.getColumnOptions('activityId')}
+                              activeFilterValues={profitExcel.columnFilters['activityId']}
+                              sortDirection={
+                                profitExcel.sortState.columnKey === 'activityId'
+                                  ? profitExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={profitTablePrefs.isFilterShown('activityId')}
+                              onApplyFilter={(v) => profitExcel.applyColumnFilter('activityId', v)}
+                              onSort={(d) => profitExcel.setColumnSort('activityId', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {profitTablePrefs.isVisible('qtySold') && (
+                          <ResizableColumnTh
+                            width={profitTablePrefs.getWidth('qtySold')}
+                            minWidth={105}
+                            onWidthChange={(w) => profitTablePrefs.setWidth('qtySold', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="qtySold"
+                              label="الكمية المباعة"
+                              options={profitExcel.getColumnOptions('qtySold')}
+                              activeFilterValues={profitExcel.columnFilters['qtySold']}
+                              sortDirection={
+                                profitExcel.sortState.columnKey === 'qtySold'
+                                  ? profitExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={profitTablePrefs.isFilterShown('qtySold')}
+                              onApplyFilter={(v) => profitExcel.applyColumnFilter('qtySold', v)}
+                              onSort={(d) => profitExcel.setColumnSort('qtySold', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {profitTablePrefs.isVisible('revenue') && (
+                          <ResizableColumnTh
+                            width={profitTablePrefs.getWidth('revenue')}
+                            minWidth={115}
+                            onWidthChange={(w) => profitTablePrefs.setWidth('revenue', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="revenue"
+                              label="إجمالي البيع"
+                              options={profitExcel.getColumnOptions('revenue')}
+                              activeFilterValues={profitExcel.columnFilters['revenue']}
+                              sortDirection={
+                                profitExcel.sortState.columnKey === 'revenue'
+                                  ? profitExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={profitTablePrefs.isFilterShown('revenue')}
+                              onApplyFilter={(v) => profitExcel.applyColumnFilter('revenue', v)}
+                              onSort={(d) => profitExcel.setColumnSort('revenue', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {canViewProfits && profitTablePrefs.isVisible('historicalCost') && (
+                          <ResizableColumnTh
+                            width={profitTablePrefs.getWidth('historicalCost')}
+                            minWidth={120}
+                            onWidthChange={(w) => profitTablePrefs.setWidth('historicalCost', w)}
+                            className="px-4 py-3"
+                          >
+                            التكلفة التاريخية
+                          </ResizableColumnTh>
+                        )}
+                        {canViewProfits && profitTablePrefs.isVisible('historicalProfit') && (
+                          <ResizableColumnTh
+                            width={profitTablePrefs.getWidth('historicalProfit')}
+                            minWidth={125}
+                            onWidthChange={(w) => profitTablePrefs.setWidth('historicalProfit', w)}
+                            className="px-4 py-3"
+                          >
+                            صافي الربح التاريخي
+                          </ResizableColumnTh>
+                        )}
+                        {canViewProfits && profitTablePrefs.isVisible('marginPercent') && (
+                          <ResizableColumnTh
+                            width={profitTablePrefs.getWidth('marginPercent')}
+                            minWidth={85}
+                            onWidthChange={(w) => profitTablePrefs.setWidth('marginPercent', w)}
+                            className="px-4 py-3"
+                          >
+                            الهامش
+                          </ResizableColumnTh>
+                        )}
+                        {profitTablePrefs.isVisible('priceBatchCount') && (
+                          <ResizableColumnTh
+                            width={profitTablePrefs.getWidth('priceBatchCount')}
+                            minWidth={130}
+                            onWidthChange={(w) => profitTablePrefs.setWidth('priceBatchCount', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="priceBatchCount"
+                              label="الشرائح السعرية"
+                              options={profitExcel.getColumnOptions('priceBatchCount')}
+                              activeFilterValues={profitExcel.columnFilters['priceBatchCount']}
+                              sortDirection={
+                                profitExcel.sortState.columnKey === 'priceBatchCount'
+                                  ? profitExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={profitTablePrefs.isFilterShown('priceBatchCount')}
+                              onApplyFilter={(v) => profitExcel.applyColumnFilter('priceBatchCount', v)}
+                              onSort={(d) => profitExcel.setColumnSort('priceBatchCount', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1391,36 +1503,46 @@ export function ReportsView({
                           }}
                           className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                         >
-                          <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
-                            {row.productName}
-                          </td>
-                          <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
-                            {activityNameMap.get(row.activityId) || row.activityId}
-                          </td>
-                          <td className="px-4 py-3 font-mono-num text-slate-800 dark:text-slate-200">{formatNum(row.qtySold)}</td>
-                          <td className="px-4 py-3 font-mono-num font-semibold text-slate-900 dark:text-slate-100">{formatEGP(row.revenue)}</td>
-                          {canViewProfits && (
+                          {profitTablePrefs.isVisible('productName') && (
+                            <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
+                              {row.productName}
+                            </td>
+                          )}
+                          {profitTablePrefs.isVisible('activityId') && (
+                            <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
+                              {activityNameMap.get(row.activityId) || row.activityId}
+                            </td>
+                          )}
+                          {profitTablePrefs.isVisible('qtySold') && (
+                            <td className="px-4 py-3 font-mono-num text-slate-800 dark:text-slate-200">{formatNum(row.qtySold)}</td>
+                          )}
+                          {profitTablePrefs.isVisible('revenue') && (
+                            <td className="px-4 py-3 font-mono-num font-semibold text-slate-900 dark:text-slate-100">{formatEGP(row.revenue)}</td>
+                          )}
+                          {canViewProfits && profitTablePrefs.isVisible('historicalCost') && (
                             <td className="px-4 py-3 font-mono-num text-slate-600 dark:text-slate-400">
                               {formatEGP(row.historicalCost)}
                             </td>
                           )}
-                          {canViewProfits && (
+                          {canViewProfits && profitTablePrefs.isVisible('historicalProfit') && (
                             <td className="px-4 py-3 font-mono-num font-bold text-emerald-600 dark:text-emerald-400">
                               +{formatEGP(row.historicalProfit)}
                             </td>
                           )}
-                          {canViewProfits && (
+                          {canViewProfits && profitTablePrefs.isVisible('marginPercent') && (
                             <td className="px-4 py-3 font-mono-num text-xs text-slate-700 dark:text-slate-300">{row.marginPercent}%</td>
                           )}
-                          <td className="px-4 py-3 text-xs">
-                            {row.priceBatchCount > 1 ? (
-                              <span className="font-semibold text-amber-600 dark:text-amber-400 font-mono-num">
-                                {row.priceBatchCount} أسعار مختلفة تاريخياً
-                              </span>
-                            ) : (
-                              <span className="text-slate-500 dark:text-slate-400 font-mono-num">سعر واحد ثابت</span>
-                            )}
-                          </td>
+                          {profitTablePrefs.isVisible('priceBatchCount') && (
+                            <td className="px-4 py-3 text-xs">
+                              {row.priceBatchCount > 1 ? (
+                                <span className="font-semibold text-amber-600 dark:text-amber-400 font-mono-num">
+                                  {row.priceBatchCount} أسعار مختلفة تاريخياً
+                                </span>
+                              ) : (
+                                <span className="text-slate-500 dark:text-slate-400 font-mono-num">سعر واحد ثابت</span>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1465,24 +1587,27 @@ export function ReportsView({
                   ))}
                 </div>
 
-                <div className="relative w-full max-w-xs">
-                  <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={tableSearch}
-                    onChange={(e) => setTableSearch(e.target.value)}
-                    placeholder="بحث في أصناف المخزون..."
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-7 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                  {tableSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setTableSearch('')}
-                      className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                <div className="flex items-center gap-2 w-full max-w-md justify-end">
+                  <div className="relative flex-1 max-w-xs">
+                    <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={tableSearch}
+                      onChange={(e) => setTableSearch(e.target.value)}
+                      placeholder="بحث في أصناف المخزون..."
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-8 pl-7 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                    {tableSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setTableSearch('')}
+                        className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <DataTableCustomizer controller={invTablePrefs} compact />
                 </div>
               </div>
 
@@ -1501,83 +1626,141 @@ export function ReportsView({
                   <table className="w-full text-right text-sm">
                     <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                       <tr>
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="productName"
-                            label="الصنف"
-                            options={invExcel.getColumnOptions('productName')}
-                            activeFilterValues={invExcel.columnFilters['productName']}
-                            sortDirection={
-                              invExcel.sortState.columnKey === 'productName'
-                                ? invExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => invExcel.applyColumnFilter('productName', v)}
-                            onSort={(d) => invExcel.setColumnSort('productName', d)}
-                          />
-                        </th>
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="activityId"
-                            label="النشاط"
-                            options={invExcel.getColumnOptions('activityId')}
-                            activeFilterValues={invExcel.columnFilters['activityId']}
-                            sortDirection={
-                              invExcel.sortState.columnKey === 'activityId'
-                                ? invExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => invExcel.applyColumnFilter('activityId', v)}
-                            onSort={(d) => invExcel.setColumnSort('activityId', d)}
-                          />
-                        </th>
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="stockQty"
-                            label="المتاح حالياً"
-                            options={invExcel.getColumnOptions('stockQty')}
-                            activeFilterValues={invExcel.columnFilters['stockQty']}
-                            sortDirection={
-                              invExcel.sortState.columnKey === 'stockQty'
-                                ? invExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => invExcel.applyColumnFilter('stockQty', v)}
-                            onSort={(d) => invExcel.setColumnSort('stockQty', d)}
-                          />
-                        </th>
-                        <th className="px-4 py-3">الحد الأدنى / الأقصى</th>
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="status"
-                            label="حالة المخزون"
-                            options={invExcel.getColumnOptions('status')}
-                            activeFilterValues={invExcel.columnFilters['status']}
-                            sortDirection={
-                              invExcel.sortState.columnKey === 'status'
-                                ? invExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => invExcel.applyColumnFilter('status', v)}
-                            onSort={(d) => invExcel.setColumnSort('status', d)}
-                          />
-                        </th>
-                        {canViewProfits && <th className="px-4 py-3">قيمة البضاعة بالتكلفة</th>}
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="stockValueAtSale"
-                            label="القيمة بسعر البيع"
-                            options={invExcel.getColumnOptions('stockValueAtSale')}
-                            activeFilterValues={invExcel.columnFilters['stockValueAtSale']}
-                            sortDirection={
-                              invExcel.sortState.columnKey === 'stockValueAtSale'
-                                ? invExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => invExcel.applyColumnFilter('stockValueAtSale', v)}
-                            onSort={(d) => invExcel.setColumnSort('stockValueAtSale', d)}
-                          />
-                        </th>
+                        {invTablePrefs.isVisible('productName') && (
+                          <ResizableColumnTh
+                            width={invTablePrefs.getWidth('productName')}
+                            minWidth={160}
+                            onWidthChange={(w) => invTablePrefs.setWidth('productName', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="productName"
+                              label="الصنف"
+                              options={invExcel.getColumnOptions('productName')}
+                              activeFilterValues={invExcel.columnFilters['productName']}
+                              sortDirection={
+                                invExcel.sortState.columnKey === 'productName'
+                                  ? invExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={invTablePrefs.isFilterShown('productName')}
+                              onApplyFilter={(v) => invExcel.applyColumnFilter('productName', v)}
+                              onSort={(d) => invExcel.setColumnSort('productName', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {invTablePrefs.isVisible('activityId') && (
+                          <ResizableColumnTh
+                            width={invTablePrefs.getWidth('activityId')}
+                            minWidth={110}
+                            onWidthChange={(w) => invTablePrefs.setWidth('activityId', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="activityId"
+                              label="النشاط"
+                              options={invExcel.getColumnOptions('activityId')}
+                              activeFilterValues={invExcel.columnFilters['activityId']}
+                              sortDirection={
+                                invExcel.sortState.columnKey === 'activityId'
+                                  ? invExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={invTablePrefs.isFilterShown('activityId')}
+                              onApplyFilter={(v) => invExcel.applyColumnFilter('activityId', v)}
+                              onSort={(d) => invExcel.setColumnSort('activityId', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {invTablePrefs.isVisible('stockQty') && (
+                          <ResizableColumnTh
+                            width={invTablePrefs.getWidth('stockQty')}
+                            minWidth={110}
+                            onWidthChange={(w) => invTablePrefs.setWidth('stockQty', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="stockQty"
+                              label="المتاح حالياً"
+                              options={invExcel.getColumnOptions('stockQty')}
+                              activeFilterValues={invExcel.columnFilters['stockQty']}
+                              sortDirection={
+                                invExcel.sortState.columnKey === 'stockQty'
+                                  ? invExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={invTablePrefs.isFilterShown('stockQty')}
+                              onApplyFilter={(v) => invExcel.applyColumnFilter('stockQty', v)}
+                              onSort={(d) => invExcel.setColumnSort('stockQty', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {invTablePrefs.isVisible('limits') && (
+                          <ResizableColumnTh
+                            width={invTablePrefs.getWidth('limits')}
+                            minWidth={135}
+                            onWidthChange={(w) => invTablePrefs.setWidth('limits', w)}
+                            className="px-4 py-3"
+                          >
+                            الحد الأدنى / الأقصى
+                          </ResizableColumnTh>
+                        )}
+                        {invTablePrefs.isVisible('status') && (
+                          <ResizableColumnTh
+                            width={invTablePrefs.getWidth('status')}
+                            minWidth={105}
+                            onWidthChange={(w) => invTablePrefs.setWidth('status', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="status"
+                              label="حالة المخزون"
+                              options={invExcel.getColumnOptions('status')}
+                              activeFilterValues={invExcel.columnFilters['status']}
+                              sortDirection={
+                                invExcel.sortState.columnKey === 'status'
+                                  ? invExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={invTablePrefs.isFilterShown('status')}
+                              onApplyFilter={(v) => invExcel.applyColumnFilter('status', v)}
+                              onSort={(d) => invExcel.setColumnSort('status', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {canViewProfits && invTablePrefs.isVisible('stockValueAtCost') && (
+                          <ResizableColumnTh
+                            width={invTablePrefs.getWidth('stockValueAtCost')}
+                            minWidth={135}
+                            onWidthChange={(w) => invTablePrefs.setWidth('stockValueAtCost', w)}
+                            className="px-4 py-3"
+                          >
+                            قيمة البضاعة بالتكلفة
+                          </ResizableColumnTh>
+                        )}
+                        {invTablePrefs.isVisible('stockValueAtSale') && (
+                          <ResizableColumnTh
+                            width={invTablePrefs.getWidth('stockValueAtSale')}
+                            minWidth={130}
+                            onWidthChange={(w) => invTablePrefs.setWidth('stockValueAtSale', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="stockValueAtSale"
+                              label="القيمة بسعر البيع"
+                              options={invExcel.getColumnOptions('stockValueAtSale')}
+                              activeFilterValues={invExcel.columnFilters['stockValueAtSale']}
+                              sortDirection={
+                                invExcel.sortState.columnKey === 'stockValueAtSale'
+                                  ? invExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={invTablePrefs.isFilterShown('stockValueAtSale')}
+                              onApplyFilter={(v) => invExcel.applyColumnFilter('stockValueAtSale', v)}
+                              onSort={(d) => invExcel.setColumnSort('stockValueAtSale', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1594,30 +1777,42 @@ export function ReportsView({
                           }}
                           className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                         >
-                          <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
-                            {row.product.name}
-                          </td>
-                          <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
-                            {activityNameMap.get(row.product.activityId) || row.product.activityId}
-                          </td>
-                          <td className="px-4 py-3 font-mono-num font-bold text-slate-800 dark:text-slate-200">
-                            {formatNum(row.product.stockQty)} {row.product.unit}
-                          </td>
-                          <td className="px-4 py-3 font-mono-num text-xs text-slate-500 dark:text-slate-400">
-                            أدنى {row.product.minStockAlert} / أقصى {row.product.maxStockLimit}
-                          </td>
-                          <td className="px-4 py-3 text-xs font-semibold">
-                            {row.status === 'out' && <span className="text-rose-600 dark:text-rose-400">نفذ</span>}
-                            {row.status === 'low' && <span className="text-amber-600 dark:text-amber-400">ناقص</span>}
-                            {row.status === 'overstock' && <span className="text-sky-600 dark:text-sky-400">فوق الحد</span>}
-                            {row.status === 'available' && <span className="text-emerald-600 dark:text-emerald-400">متوفر</span>}
-                          </td>
-                          {canViewProfits && (
+                          {invTablePrefs.isVisible('productName') && (
+                            <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
+                              {row.product.name}
+                            </td>
+                          )}
+                          {invTablePrefs.isVisible('activityId') && (
+                            <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
+                              {activityNameMap.get(row.product.activityId) || row.product.activityId}
+                            </td>
+                          )}
+                          {invTablePrefs.isVisible('stockQty') && (
+                            <td className="px-4 py-3 font-mono-num font-bold text-slate-800 dark:text-slate-200">
+                              {formatNum(row.product.stockQty)} {row.product.unit}
+                            </td>
+                          )}
+                          {invTablePrefs.isVisible('limits') && (
+                            <td className="px-4 py-3 font-mono-num text-xs text-slate-500 dark:text-slate-400">
+                              أدنى {row.product.minStockAlert} / أقصى {row.product.maxStockLimit}
+                            </td>
+                          )}
+                          {invTablePrefs.isVisible('status') && (
+                            <td className="px-4 py-3 text-xs font-semibold">
+                              {row.status === 'out' && <span className="text-rose-600 dark:text-rose-400">نفذ</span>}
+                              {row.status === 'low' && <span className="text-amber-600 dark:text-amber-400">ناقص</span>}
+                              {row.status === 'overstock' && <span className="text-sky-600 dark:text-sky-400">فوق الحد</span>}
+                              {row.status === 'available' && <span className="text-emerald-600 dark:text-emerald-400">متوفر</span>}
+                            </td>
+                          )}
+                          {canViewProfits && invTablePrefs.isVisible('stockValueAtCost') && (
                             <td className="px-4 py-3 font-mono-num text-slate-700 dark:text-slate-300">{formatEGP(row.stockValueAtCost)}</td>
                           )}
-                          <td className="px-4 py-3 font-mono-num font-semibold text-slate-900 dark:text-white">
-                            {formatEGP(row.stockValueAtSale)}
-                          </td>
+                          {invTablePrefs.isVisible('stockValueAtSale') && (
+                            <td className="px-4 py-3 font-mono-num font-semibold text-slate-900 dark:text-white">
+                              {formatEGP(row.stockValueAtSale)}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1693,7 +1888,14 @@ export function ReportsView({
                 </div>
                 <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
                   {treasuries.map((t) => (
-                    <div key={t.id} className="flex items-center justify-between py-2.5">
+                    <div
+                      key={t.id}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setContextMenu({ x: e.clientX, y: e.clientY, data: { table: 'treasury', row: t } });
+                      }}
+                      className="flex items-center justify-between py-2.5 cursor-context-menu hover:bg-slate-50/70 dark:hover:bg-slate-800/40 rounded px-1"
+                    >
                       <div>
                         <div className="font-semibold text-slate-900 dark:text-white">{t.name}</div>
                         <div className="text-[11px] text-slate-500">
@@ -1720,12 +1922,16 @@ export function ReportsView({
           title={
             contextMenu.data.table === 'profit'
               ? contextMenu.data.row.productName
-              : contextMenu.data.row.product.name
+              : contextMenu.data.table === 'inv'
+                ? contextMenu.data.row.product.name
+                : contextMenu.data.row.name
           }
           subtitle={
             contextMenu.data.table === 'profit'
               ? `الكمية المباعة: ${formatNum(contextMenu.data.row.qtySold)}`
-              : `المتاح: ${formatNum(contextMenu.data.row.product.stockQty)} ${contextMenu.data.row.product.unit}`
+              : contextMenu.data.table === 'inv'
+                ? `المتاح: ${formatNum(contextMenu.data.row.product.stockQty)} ${contextMenu.data.row.product.unit}`
+                : `${TREASURY_TYPE_LABELS[contextMenu.data.row.type]} · الرصيد ${formatEGP(contextMenu.data.row.currentBalance)}`
           }
           onClose={() => setContextMenu(null)}
           items={
@@ -1752,10 +1958,22 @@ export function ReportsView({
                     },
                   },
                   {
+                    id: 'go-inquiry',
+                    label: 'استعلام تفصيلي عن الصنف',
+                    icon: <Search className="h-3.5 w-3.5" />,
+                    dividerBefore: true,
+                    onClick: () => {
+                      if (contextMenu.data.table === 'profit') {
+                        const q = contextMenu.data.row.productName;
+                        setItemInquirySearchReq((prev) => ({ query: q, seq: (prev?.seq || 0) + 1 }));
+                        setSubTab('item_inquiry');
+                      }
+                    },
+                  },
+                  {
                     id: 'go-inv',
                     label: 'عرض حالة الصنف بالمخزون',
                     icon: <Package className="h-3.5 w-3.5" />,
-                    dividerBefore: true,
                     onClick: () => {
                       if (contextMenu.data.table === 'profit') {
                         setTableSearch(contextMenu.data.row.productName);
@@ -1765,46 +1983,99 @@ export function ReportsView({
                     },
                   },
                 ]
-              : [
-                  {
-                    id: 'copy-name',
-                    label: 'نسخ اسم الصنف',
-                    icon: <Copy className="h-3.5 w-3.5" />,
-                    onClick: () => {
-                      if (contextMenu.data.table === 'inv') {
-                        navigator.clipboard?.writeText(contextMenu.data.row.product.name).catch(() => undefined);
-                      }
+              : contextMenu.data.table === 'inv'
+                ? [
+                    {
+                      id: 'copy-name',
+                      label: 'نسخ اسم الصنف',
+                      icon: <Copy className="h-3.5 w-3.5" />,
+                      onClick: () => {
+                        if (contextMenu.data.table === 'inv') {
+                          navigator.clipboard?.writeText(contextMenu.data.row.product.name).catch(() => undefined);
+                        }
+                      },
                     },
-                  },
-                  ...(contextMenu.data.row.product.barcode
-                    ? [
-                        {
-                          id: 'copy-barcode',
-                          label: 'نسخ الباركود',
-                          icon: <Copy className="h-3.5 w-3.5" />,
-                          onClick: () => {
-                            if (contextMenu.data.table === 'inv') {
-                              navigator.clipboard
-                                ?.writeText(contextMenu.data.row.product.barcode)
-                                .catch(() => undefined);
-                            }
+                    ...(contextMenu.data.row.product.barcode
+                      ? [
+                          {
+                            id: 'copy-barcode',
+                            label: 'نسخ الباركود',
+                            icon: <Copy className="h-3.5 w-3.5" />,
+                            onClick: () => {
+                              if (contextMenu.data.table === 'inv') {
+                                navigator.clipboard
+                                  ?.writeText(contextMenu.data.row.product.barcode)
+                                  .catch(() => undefined);
+                              }
+                            },
                           },
-                        },
-                      ]
-                    : []),
-                  {
-                    id: 'go-profit',
-                    label: 'عرض تقرير أرباح الصنف',
-                    icon: <TrendingUp className="h-3.5 w-3.5" />,
-                    dividerBefore: true,
-                    onClick: () => {
-                      if (contextMenu.data.table === 'inv') {
-                        setTableSearch(contextMenu.data.row.product.name);
-                        setSubTab('product_profit');
-                      }
+                        ]
+                      : []),
+                    {
+                      id: 'go-inquiry',
+                      label: 'استعلام تفصيلي عن الصنف',
+                      icon: <Search className="h-3.5 w-3.5" />,
+                      dividerBefore: true,
+                      onClick: () => {
+                        if (contextMenu.data.table === 'inv') {
+                          const q = contextMenu.data.row.product.name;
+                          setItemInquirySearchReq((prev) => ({ query: q, seq: (prev?.seq || 0) + 1 }));
+                          setSubTab('item_inquiry');
+                        }
+                      },
                     },
-                  },
-                ]
+                    {
+                      id: 'go-profit',
+                      label: 'عرض تقرير أرباح الصنف',
+                      icon: <TrendingUp className="h-3.5 w-3.5" />,
+                      onClick: () => {
+                        if (contextMenu.data.table === 'inv') {
+                          setTableSearch(contextMenu.data.row.product.name);
+                          setSubTab('product_profit');
+                        }
+                      },
+                    },
+                  ]
+                : [
+                    {
+                      id: 'copy-treasury-name',
+                      label: 'نسخ اسم الخزينة',
+                      icon: <Copy className="h-3.5 w-3.5" />,
+                      onClick: () => {
+                        if (contextMenu.data.table === 'treasury') {
+                          navigator.clipboard?.writeText(contextMenu.data.row.name).catch(() => undefined);
+                        }
+                      },
+                    },
+                    ...(contextMenu.data.row.accountNumber
+                      ? [
+                          {
+                            id: 'copy-treasury-acct',
+                            label: 'نسخ رقم الحساب / المحفظة',
+                            icon: <Copy className="h-3.5 w-3.5" />,
+                            onClick: () => {
+                              if (contextMenu.data.table === 'treasury') {
+                                navigator.clipboard
+                                  ?.writeText(contextMenu.data.row.accountNumber || '')
+                                  .catch(() => undefined);
+                              }
+                            },
+                          },
+                        ]
+                      : []),
+                    {
+                      id: 'copy-treasury-balance',
+                      label: 'نسخ الرصيد الحالي',
+                      icon: <Copy className="h-3.5 w-3.5" />,
+                      onClick: () => {
+                        if (contextMenu.data.table === 'treasury') {
+                          navigator.clipboard
+                            ?.writeText(String(contextMenu.data.row.currentBalance))
+                            .catch(() => undefined);
+                        }
+                      },
+                    },
+                  ]
           }
         />
       )}

@@ -1,5 +1,6 @@
 import { ArrowDownAZ, ArrowUpZA, Check, Filter, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type ThHTMLAttributes } from 'react';
+import { clampColumnWidth } from '../../hooks/useDataTablePrefs';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 export interface ExcelColumnDef<T> {
@@ -125,6 +126,7 @@ interface ExcelColumnHeaderProps {
   sortDirection: SortDirection;
   onApplyFilter: (selected: Set<string> | null) => void;
   onSort: (dir: SortDirection) => void;
+  showFilterButton?: boolean;
 }
 
 export function ExcelColumnHeader({
@@ -134,6 +136,7 @@ export function ExcelColumnHeader({
   sortDirection,
   onApplyFilter,
   onSort,
+  showFilterButton = true,
 }: ExcelColumnHeaderProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -220,19 +223,21 @@ export function ExcelColumnHeader({
 
   return (
     <div ref={rootRef} className="relative inline-flex items-center gap-1.5">
-      <span>{label}</span>
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        title={`تصفية وترتيب عمود ${label}`}
-        className={`no-print inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
-          isFiltered || sortDirection
-            ? 'bg-emerald-600 text-white'
-            : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200'
-        }`}
-      >
-        <Filter className="h-3 w-3" />
-      </button>
+      <span className="truncate">{label}</span>
+      {(showFilterButton || isFiltered || sortDirection) && (
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          title={`تصفية وترتيب عمود ${label}`}
+          className={`no-print inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
+            isFiltered || sortDirection
+              ? 'bg-[var(--theme-accent)] text-white'
+              : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+          }`}
+        >
+          <Filter className="h-3 w-3" />
+        </button>
+      )}
 
       {open && (
         <div
@@ -249,7 +254,7 @@ export function ExcelColumnHeader({
               }}
               className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors ${
                 sortDirection === 'asc'
-                  ? 'bg-emerald-600 text-white'
+                  ? 'bg-[var(--theme-accent)] text-white'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200'
               }`}
             >
@@ -264,7 +269,7 @@ export function ExcelColumnHeader({
               }}
               className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors ${
                 sortDirection === 'desc'
-                  ? 'bg-emerald-600 text-white'
+                  ? 'bg-[var(--theme-accent)] text-white'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200'
               }`}
             >
@@ -282,7 +287,7 @@ export function ExcelColumnHeader({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="ابحث في قيم العمود..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-6 text-xs focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-6 text-xs focus:border-[var(--theme-accent)] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950"
             />
             {search && (
               <button
@@ -302,7 +307,7 @@ export function ExcelColumnHeader({
                 type="checkbox"
                 checked={allVisibleSelected}
                 onChange={toggleAll}
-                className="h-3.5 w-3.5 accent-emerald-600"
+                className="h-3.5 w-3.5 accent-[var(--theme-accent)]"
               />
               <span>(تحديد الكل)</span>
             </span>
@@ -328,7 +333,7 @@ export function ExcelColumnHeader({
                       type="checkbox"
                       checked={draftSelected.has(opt.value)}
                       onChange={() => toggleOne(opt.value)}
-                      className="h-3.5 w-3.5 shrink-0 accent-emerald-600"
+                      className="h-3.5 w-3.5 shrink-0 accent-[var(--theme-accent)]"
                     />
                     <span className="truncate">{opt.value || '—'}</span>
                   </span>
@@ -342,7 +347,7 @@ export function ExcelColumnHeader({
               <button
                 type="button"
                 onClick={() => setVisibleLimit((p) => p + 25)}
-                className="w-full py-1.5 text-center text-[11px] font-semibold text-emerald-600 hover:bg-slate-50 dark:text-emerald-400"
+                className="w-full py-1.5 text-center text-[11px] font-semibold text-[var(--theme-accent)] hover:bg-slate-50"
               >
                 عرض المزيد ({visibleLimit}/{searchedOptions.length})
               </button>
@@ -365,7 +370,7 @@ export function ExcelColumnHeader({
             <button
               type="button"
               onClick={handleApply}
-              className="flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+              className="flex items-center gap-1 rounded-md bg-[var(--theme-accent)] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[var(--theme-accent-hover)]"
             >
               <Check className="h-3 w-3" />
               <span>تطبيق</span>
@@ -374,6 +379,78 @@ export function ExcelColumnHeader({
         </div>
       )}
     </div>
+  );
+}
+
+interface ResizableColumnThProps extends ThHTMLAttributes<HTMLTableCellElement> {
+  width?: number;
+  minWidth?: number;
+  onWidthChange?: (width: number | undefined) => void;
+  children: ReactNode;
+}
+
+export function ResizableColumnTh({
+  width,
+  minWidth = 56,
+  onWidthChange,
+  className = '',
+  style,
+  children,
+  ...rest
+}: ResizableColumnThProps) {
+  const thRef = useRef<HTMLTableCellElement>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onWidthChange) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = thRef.current ? thRef.current.getBoundingClientRect().width : width || 120;
+    setDragging(true);
+
+    const onMove = (moveEvent: MouseEvent) => {
+      // RTL table columns expand to the left when dragging left
+      const delta = startX - moveEvent.clientX;
+      onWidthChange(clampColumnWidth(startWidth + delta, minWidth, 680));
+    };
+    const onUp = () => {
+      setDragging(false);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  return (
+    <th
+      ref={thRef}
+      style={{
+        ...(width ? { width: `${width}px`, minWidth: `${Math.max(minWidth, width)}px`, maxWidth: `${width}px` } : minWidth ? { minWidth: `${minWidth}px` } : {}),
+        ...style,
+      }}
+      className={`relative select-none ${className}`}
+      {...rest}
+    >
+      {children}
+      {onWidthChange && (
+        <div
+          onMouseDown={handleMouseDown}
+          onDoubleClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onWidthChange(undefined);
+          }}
+          title="اسحب لتغيير عرض العمود · اضغط مرتين للاستعادة"
+          className={`no-print absolute top-1 bottom-1 left-0 w-1.5 cursor-col-resize rounded-full transition-colors ${
+            dragging
+              ? 'bg-[var(--theme-accent)]'
+              : 'bg-transparent hover:bg-[var(--theme-accent)]/50'
+          }`}
+        />
+      )}
+    </th>
   );
 }
 
@@ -398,9 +475,9 @@ export function ActiveExcelFiltersBar<T>({
   const colMap = new Map(columns.map((c) => [c.key, c.label]));
 
   return (
-    <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs dark:border-emerald-900/50 dark:bg-emerald-950/30">
+    <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--theme-accent)]/30 bg-[var(--theme-accent-soft)] px-3 py-2 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold text-emerald-800 dark:text-emerald-300">
+        <span className="font-semibold text-[var(--theme-accent-ink)]">
           فلاتر الأعمدة النشطة ({totalAfter} من {totalBefore}):
         </span>
         {activeFilterKeys.map((k) => (
@@ -408,7 +485,7 @@ export function ActiveExcelFiltersBar<T>({
             key={k}
             type="button"
             onClick={() => onClearOne(k)}
-            className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-medium text-slate-800 border border-emerald-200 hover:bg-rose-50 hover:text-rose-700 dark:bg-slate-900 dark:text-slate-200 dark:border-emerald-800"
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--theme-accent)]/30 bg-white px-2 py-0.5 font-medium text-slate-800 hover:bg-rose-50 hover:text-rose-700 dark:bg-slate-900 dark:text-slate-200"
           >
             <span>{colMap.get(k) || k}</span>
             <X className="h-3 w-3" />
@@ -455,7 +532,7 @@ export function InfiniteTableFooter({
           <button
             type="button"
             onClick={onLoadMore}
-            className="font-semibold text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
+            className="font-semibold text-[var(--theme-accent)] hover:underline"
           >
             تحميل المزيد تلقائياً...
           </button>

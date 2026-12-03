@@ -587,6 +587,7 @@ export class SchemaManager {
     this.safeAlter(`ALTER TABLE store_settings ADD COLUMN role_permissions_json TEXT NOT NULL DEFAULT '{}'`);
     this.safeAlter(`ALTER TABLE store_settings ADD COLUMN vat_percent REAL NOT NULL DEFAULT 0`);
     this.safeAlter(`ALTER TABLE store_settings ADD COLUMN allow_negative_stock INTEGER NOT NULL DEFAULT 0`);
+    this.safeAlter(`ALTER TABLE store_settings ADD COLUMN allow_duplicate_invoice_items INTEGER NOT NULL DEFAULT 0`);
     this.safeAlter(`ALTER TABLE store_settings ADD COLUMN auto_print_after_sale INTEGER NOT NULL DEFAULT 0`);
     this.safeAlter(`ALTER TABLE store_settings ADD COLUMN require_login_on_start INTEGER NOT NULL DEFAULT 1`);
     this.safeAlter(`ALTER TABLE store_settings ADD COLUMN print_template_json TEXT NOT NULL DEFAULT '{}'`);

@@ -35,7 +35,7 @@ interface QuickMenuItem {
   disabled?: boolean;
   divider?: boolean;
   section?: string;
-  onClick: () => void;
+  onClick?: () => void;
 }
 
 interface SystemQuickMenuBarProps {
@@ -101,6 +101,7 @@ export function SystemQuickMenuBar({
   const barRef = useRef<HTMLDivElement>(null);
   const btnRefs = useRef<Record<QuickMenuKey, HTMLButtonElement | null>>({
     file: null,
+    registration: null,
     coding: null,
     reports: null,
     settings: null,
@@ -327,7 +328,7 @@ export function SystemQuickMenuBar({
                 type="button"
                 role="menuitem"
                 disabled={item.disabled}
-                onClick={() => runAction(item.onClick)}
+                onClick={() => { if (item.onClick) runAction(item.onClick); }}
                 className="flex w-full min-h-[38px] lg:min-h-[32px] items-center justify-between gap-3 px-3.5 py-1.5 text-right text-xs font-medium text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-emerald-300"
               >
                 <span className="truncate">{item.label}</span>

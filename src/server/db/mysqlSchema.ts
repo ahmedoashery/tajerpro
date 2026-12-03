@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS store_settings (
   receipt_footer VARCHAR(255) NOT NULL,
   vat_percent DECIMAL(5,2) NOT NULL DEFAULT 0.00,
   allow_negative_stock TINYINT(1) NOT NULL DEFAULT 0,
+  allow_duplicate_invoice_items TINYINT(1) NOT NULL DEFAULT 0,
   auto_print_after_sale TINYINT(1) NOT NULL DEFAULT 0,
   require_login_on_start TINYINT(1) NOT NULL DEFAULT 1,
   print_template_json JSON NOT NULL,

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PartnerStatementEntry } from '../context/PrintContext';
+import { useDataTablePrefs, type DataTableColumnSpec } from '../hooks/useDataTablePrefs';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useSectionPrefs, type SectionDefinition } from '../hooks/useSectionPrefs';
@@ -44,11 +45,13 @@ import {
   PaySupplierModal,
 } from './partners/PartnerActionModals';
 import { PartnerStatementModal, type PartnerStatementViewData } from './partners/PartnerStatementModal';
+import { DataTableCustomizer } from './ui/DataTableCustomizer';
 import {
   ActiveExcelFiltersBar,
   type ExcelColumnDef,
   ExcelColumnHeader,
   InfiniteTableFooter,
+  ResizableColumnTh,
   useExcelTableFilter,
 } from './ui/ExcelColumnFilter';
 import { RowContextMenu, type ContextMenuItem, type RowContextMenuState } from './ui/RowContextMenu';
@@ -217,6 +220,18 @@ export function PartnersPaymentsView({
     []
   );
   const custExcel = useExcelTableFilter(baseCustomers, custColumns);
+  const custTableSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'name', label: 'العميل', locked: true, filterable: true, minWidth: 160 },
+      { key: 'openingBalance', label: 'الرصيد الافتتاحي', filterable: true, minWidth: 110 },
+      { key: 'totalPurchases', label: 'إجمالي المشتريات', filterable: true, minWidth: 115 },
+      { key: 'balanceDue', label: 'الرصيد المتبقي (آجل)', filterable: true, minWidth: 120 },
+      { key: 'actions', label: 'إجراءات وحركات', locked: true, minWidth: 185 },
+    ],
+    []
+  );
+  const custTablePrefs = useDataTablePrefs('customers_list', custTableSpecs);
+
   const custScroll = useInfiniteScroll(custExcel.filteredRows, {
     batchSize: 15,
     rootRef: viewMode === 'table' ? custTableRef : undefined,
@@ -256,6 +271,18 @@ export function PartnersPaymentsView({
     []
   );
   const supExcel = useExcelTableFilter(baseSuppliers, supColumns);
+  const supTableSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'name', label: 'المورد', locked: true, filterable: true, minWidth: 160 },
+      { key: 'category', label: 'التخصص', filterable: true, minWidth: 110 },
+      { key: 'openingBalance', label: 'الرصيد الافتتاحي', filterable: true, minWidth: 110 },
+      { key: 'balanceDue', label: 'مستحقات له', filterable: true, minWidth: 120 },
+      { key: 'actions', label: 'إجراءات وحركات', locked: true, minWidth: 185 },
+    ],
+    []
+  );
+  const supTablePrefs = useDataTablePrefs('suppliers_list', supTableSpecs);
+
   const supScroll = useInfiniteScroll(supExcel.filteredRows, {
     batchSize: 15,
     rootRef: viewMode === 'table' ? supTableRef : undefined,
@@ -852,6 +879,7 @@ export function PartnersPaymentsView({
                 <span className="font-mono-num text-xs text-slate-500">
                   {custExcel.filteredRows.length} عميل
                 </span>
+                {viewMode === 'table' && <DataTableCustomizer controller={custTablePrefs} compact />}
                 <button
                   type="button"
                   onClick={handleExportCustomersXlsx}
@@ -974,67 +1002,108 @@ export function PartnersPaymentsView({
                   <table className="w-full text-right text-sm">
                     <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                       <tr>
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="name"
-                            label="العميل"
-                            options={custExcel.getColumnOptions('name')}
-                            activeFilterValues={custExcel.columnFilters['name']}
-                            sortDirection={
-                              custExcel.sortState.columnKey === 'name'
-                                ? custExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => custExcel.applyColumnFilter('name', v)}
-                            onSort={(d) => custExcel.setColumnSort('name', d)}
-                          />
-                        </th>
-                        <th className="px-3 py-3">
-                          <ExcelColumnHeader
-                            columnKey="openingBalance"
-                            label="الرصيد الافتتاحي"
-                            options={custExcel.getColumnOptions('openingBalance')}
-                            activeFilterValues={custExcel.columnFilters['openingBalance']}
-                            sortDirection={
-                              custExcel.sortState.columnKey === 'openingBalance'
-                                ? custExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => custExcel.applyColumnFilter('openingBalance', v)}
-                            onSort={(d) => custExcel.setColumnSort('openingBalance', d)}
-                          />
-                        </th>
-                        <th className="px-3 py-3">
-                          <ExcelColumnHeader
-                            columnKey="totalPurchases"
-                            label="إجمالي المشتريات"
-                            options={custExcel.getColumnOptions('totalPurchases')}
-                            activeFilterValues={custExcel.columnFilters['totalPurchases']}
-                            sortDirection={
-                              custExcel.sortState.columnKey === 'totalPurchases'
-                                ? custExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => custExcel.applyColumnFilter('totalPurchases', v)}
-                            onSort={(d) => custExcel.setColumnSort('totalPurchases', d)}
-                          />
-                        </th>
-                        <th className="px-3 py-3">
-                          <ExcelColumnHeader
-                            columnKey="balanceDue"
-                            label="الرصيد المتبقي (آجل)"
-                            options={custExcel.getColumnOptions('balanceDue')}
-                            activeFilterValues={custExcel.columnFilters['balanceDue']}
-                            sortDirection={
-                              custExcel.sortState.columnKey === 'balanceDue'
-                                ? custExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => custExcel.applyColumnFilter('balanceDue', v)}
-                            onSort={(d) => custExcel.setColumnSort('balanceDue', d)}
-                          />
-                        </th>
-                        <th className="px-3 py-3">إجراءات وحركات</th>
+                        {custTablePrefs.isVisible('name') && (
+                          <ResizableColumnTh
+                            width={custTablePrefs.getWidth('name')}
+                            minWidth={160}
+                            onWidthChange={(w) => custTablePrefs.setWidth('name', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="name"
+                              label="العميل"
+                              options={custExcel.getColumnOptions('name')}
+                              activeFilterValues={custExcel.columnFilters['name']}
+                              sortDirection={
+                                custExcel.sortState.columnKey === 'name'
+                                  ? custExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={custTablePrefs.isFilterShown('name')}
+                              onApplyFilter={(v) => custExcel.applyColumnFilter('name', v)}
+                              onSort={(d) => custExcel.setColumnSort('name', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {custTablePrefs.isVisible('openingBalance') && (
+                          <ResizableColumnTh
+                            width={custTablePrefs.getWidth('openingBalance')}
+                            minWidth={110}
+                            onWidthChange={(w) => custTablePrefs.setWidth('openingBalance', w)}
+                            className="px-3 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="openingBalance"
+                              label="الرصيد الافتتاحي"
+                              options={custExcel.getColumnOptions('openingBalance')}
+                              activeFilterValues={custExcel.columnFilters['openingBalance']}
+                              sortDirection={
+                                custExcel.sortState.columnKey === 'openingBalance'
+                                  ? custExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={custTablePrefs.isFilterShown('openingBalance')}
+                              onApplyFilter={(v) => custExcel.applyColumnFilter('openingBalance', v)}
+                              onSort={(d) => custExcel.setColumnSort('openingBalance', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {custTablePrefs.isVisible('totalPurchases') && (
+                          <ResizableColumnTh
+                            width={custTablePrefs.getWidth('totalPurchases')}
+                            minWidth={115}
+                            onWidthChange={(w) => custTablePrefs.setWidth('totalPurchases', w)}
+                            className="px-3 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="totalPurchases"
+                              label="إجمالي المشتريات"
+                              options={custExcel.getColumnOptions('totalPurchases')}
+                              activeFilterValues={custExcel.columnFilters['totalPurchases']}
+                              sortDirection={
+                                custExcel.sortState.columnKey === 'totalPurchases'
+                                  ? custExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={custTablePrefs.isFilterShown('totalPurchases')}
+                              onApplyFilter={(v) => custExcel.applyColumnFilter('totalPurchases', v)}
+                              onSort={(d) => custExcel.setColumnSort('totalPurchases', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {custTablePrefs.isVisible('balanceDue') && (
+                          <ResizableColumnTh
+                            width={custTablePrefs.getWidth('balanceDue')}
+                            minWidth={120}
+                            onWidthChange={(w) => custTablePrefs.setWidth('balanceDue', w)}
+                            className="px-3 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="balanceDue"
+                              label="الرصيد المتبقي (آجل)"
+                              options={custExcel.getColumnOptions('balanceDue')}
+                              activeFilterValues={custExcel.columnFilters['balanceDue']}
+                              sortDirection={
+                                custExcel.sortState.columnKey === 'balanceDue'
+                                  ? custExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={custTablePrefs.isFilterShown('balanceDue')}
+                              onApplyFilter={(v) => custExcel.applyColumnFilter('balanceDue', v)}
+                              onSort={(d) => custExcel.setColumnSort('balanceDue', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {custTablePrefs.isVisible('actions') && (
+                          <ResizableColumnTh
+                            width={custTablePrefs.getWidth('actions')}
+                            minWidth={185}
+                            onWidthChange={(w) => custTablePrefs.setWidth('actions', w)}
+                            className="px-3 py-3"
+                          >
+                            إجراءات وحركات
+                          </ResizableColumnTh>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1049,40 +1118,49 @@ export function PartnersPaymentsView({
                             }}
                             className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-context-menu transition-colors"
                           >
-                            <td className="px-4 py-3">
-                              <div className="font-semibold text-slate-900 dark:text-white">{c.name}</div>
-                              <div className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
-                                {c.phone || 'بدون هاتف'}
-                                {tierSummary ? ` · ${tierSummary}` : ''}
-                                {c.creditLimit && c.creditLimit > 0 ? ` · حد ${formatEGP(c.creditLimit)}` : ''}
-                                {(c.loyaltyPoints || 0) > 0
-                                  ? ` · ${formatNum(c.loyaltyPoints || 0)} نقطة ولاء`
-                                  : ''}
-                                {(c.storeCreditBalance || 0) > 0
-                                  ? ` · رصيد دائن ${formatEGP(c.storeCreditBalance || 0)}`
-                                  : ''}
-                              </div>
-                            </td>
-                            <td className="px-3 py-3 font-mono-num text-xs text-slate-600 dark:text-slate-300">
-                              {formatEGP(c.openingBalance ?? 0)}
-                            </td>
-                            <td className="px-3 py-3 font-mono-num text-slate-800 dark:text-slate-200">
-                              {formatEGP(c.totalPurchases)}
-                            </td>
-                            <td className="px-3 py-3 font-mono-num font-bold">
-                              <span
-                                className={
-                                  c.balanceDue > 0
-                                    ? 'text-amber-600 dark:text-amber-400'
-                                    : c.balanceDue < 0
-                                      ? 'text-sky-600 dark:text-sky-400'
-                                      : 'text-emerald-600 dark:text-emerald-400'
-                                }
-                              >
-                                {formatEGP(c.balanceDue)}
-                              </span>
-                            </td>
-                            <td className="px-3 py-3">
+                            {custTablePrefs.isVisible('name') && (
+                              <td className="px-4 py-3">
+                                <div className="font-semibold text-slate-900 dark:text-white">{c.name}</div>
+                                <div className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
+                                  {c.phone || 'بدون هاتف'}
+                                  {tierSummary ? ` · ${tierSummary}` : ''}
+                                  {c.creditLimit && c.creditLimit > 0 ? ` · حد ${formatEGP(c.creditLimit)}` : ''}
+                                  {(c.loyaltyPoints || 0) > 0
+                                    ? ` · ${formatNum(c.loyaltyPoints || 0)} نقطة ولاء`
+                                    : ''}
+                                  {(c.storeCreditBalance || 0) > 0
+                                    ? ` · رصيد دائن ${formatEGP(c.storeCreditBalance || 0)}`
+                                    : ''}
+                                </div>
+                              </td>
+                            )}
+                            {custTablePrefs.isVisible('openingBalance') && (
+                              <td className="px-3 py-3 font-mono-num text-xs text-slate-600 dark:text-slate-300">
+                                {formatEGP(c.openingBalance ?? 0)}
+                              </td>
+                            )}
+                            {custTablePrefs.isVisible('totalPurchases') && (
+                              <td className="px-3 py-3 font-mono-num text-slate-800 dark:text-slate-200">
+                                {formatEGP(c.totalPurchases)}
+                              </td>
+                            )}
+                            {custTablePrefs.isVisible('balanceDue') && (
+                              <td className="px-3 py-3 font-mono-num font-bold">
+                                <span
+                                  className={
+                                    c.balanceDue > 0
+                                      ? 'text-amber-600 dark:text-amber-400'
+                                      : c.balanceDue < 0
+                                        ? 'text-sky-600 dark:text-sky-400'
+                                        : 'text-emerald-600 dark:text-emerald-400'
+                                  }
+                                >
+                                  {formatEGP(c.balanceDue)}
+                                </span>
+                              </td>
+                            )}
+                            {custTablePrefs.isVisible('actions') && (
+                              <td className="px-3 py-3">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {c.balanceDue > 0 && (
                                   <button
@@ -1154,6 +1232,7 @@ export function PartnersPaymentsView({
                                 )}
                               </div>
                             </td>
+                            )}
                           </tr>
                         );
                       })}
@@ -1292,6 +1371,7 @@ export function PartnersPaymentsView({
                 <span className="font-mono-num text-xs text-slate-500">
                   {supExcel.filteredRows.length} مورد
                 </span>
+                {viewMode === 'table' && <DataTableCustomizer controller={supTablePrefs} compact />}
                 <button
                   type="button"
                   onClick={handleExportSuppliersXlsx}
@@ -1380,67 +1460,108 @@ export function PartnersPaymentsView({
                   <table className="w-full text-right text-sm">
                     <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                       <tr>
-                        <th className="px-4 py-3">
-                          <ExcelColumnHeader
-                            columnKey="name"
-                            label="المورد"
-                            options={supExcel.getColumnOptions('name')}
-                            activeFilterValues={supExcel.columnFilters['name']}
-                            sortDirection={
-                              supExcel.sortState.columnKey === 'name'
-                                ? supExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => supExcel.applyColumnFilter('name', v)}
-                            onSort={(d) => supExcel.setColumnSort('name', d)}
-                          />
-                        </th>
-                        <th className="px-3 py-3">
-                          <ExcelColumnHeader
-                            columnKey="category"
-                            label="التخصص"
-                            options={supExcel.getColumnOptions('category')}
-                            activeFilterValues={supExcel.columnFilters['category']}
-                            sortDirection={
-                              supExcel.sortState.columnKey === 'category'
-                                ? supExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => supExcel.applyColumnFilter('category', v)}
-                            onSort={(d) => supExcel.setColumnSort('category', d)}
-                          />
-                        </th>
-                        <th className="px-3 py-3">
-                          <ExcelColumnHeader
-                            columnKey="openingBalance"
-                            label="الرصيد الافتتاحي"
-                            options={supExcel.getColumnOptions('openingBalance')}
-                            activeFilterValues={supExcel.columnFilters['openingBalance']}
-                            sortDirection={
-                              supExcel.sortState.columnKey === 'openingBalance'
-                                ? supExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => supExcel.applyColumnFilter('openingBalance', v)}
-                            onSort={(d) => supExcel.setColumnSort('openingBalance', d)}
-                          />
-                        </th>
-                        <th className="px-3 py-3">
-                          <ExcelColumnHeader
-                            columnKey="balanceDue"
-                            label="مستحقات له"
-                            options={supExcel.getColumnOptions('balanceDue')}
-                            activeFilterValues={supExcel.columnFilters['balanceDue']}
-                            sortDirection={
-                              supExcel.sortState.columnKey === 'balanceDue'
-                                ? supExcel.sortState.direction
-                                : null
-                            }
-                            onApplyFilter={(v) => supExcel.applyColumnFilter('balanceDue', v)}
-                            onSort={(d) => supExcel.setColumnSort('balanceDue', d)}
-                          />
-                        </th>
-                        <th className="px-3 py-3">إجراءات وحركات</th>
+                        {supTablePrefs.isVisible('name') && (
+                          <ResizableColumnTh
+                            width={supTablePrefs.getWidth('name')}
+                            minWidth={160}
+                            onWidthChange={(w) => supTablePrefs.setWidth('name', w)}
+                            className="px-4 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="name"
+                              label="المورد"
+                              options={supExcel.getColumnOptions('name')}
+                              activeFilterValues={supExcel.columnFilters['name']}
+                              sortDirection={
+                                supExcel.sortState.columnKey === 'name'
+                                  ? supExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={supTablePrefs.isFilterShown('name')}
+                              onApplyFilter={(v) => supExcel.applyColumnFilter('name', v)}
+                              onSort={(d) => supExcel.setColumnSort('name', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {supTablePrefs.isVisible('category') && (
+                          <ResizableColumnTh
+                            width={supTablePrefs.getWidth('category')}
+                            minWidth={110}
+                            onWidthChange={(w) => supTablePrefs.setWidth('category', w)}
+                            className="px-3 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="category"
+                              label="التخصص"
+                              options={supExcel.getColumnOptions('category')}
+                              activeFilterValues={supExcel.columnFilters['category']}
+                              sortDirection={
+                                supExcel.sortState.columnKey === 'category'
+                                  ? supExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={supTablePrefs.isFilterShown('category')}
+                              onApplyFilter={(v) => supExcel.applyColumnFilter('category', v)}
+                              onSort={(d) => supExcel.setColumnSort('category', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {supTablePrefs.isVisible('openingBalance') && (
+                          <ResizableColumnTh
+                            width={supTablePrefs.getWidth('openingBalance')}
+                            minWidth={110}
+                            onWidthChange={(w) => supTablePrefs.setWidth('openingBalance', w)}
+                            className="px-3 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="openingBalance"
+                              label="الرصيد الافتتاحي"
+                              options={supExcel.getColumnOptions('openingBalance')}
+                              activeFilterValues={supExcel.columnFilters['openingBalance']}
+                              sortDirection={
+                                supExcel.sortState.columnKey === 'openingBalance'
+                                  ? supExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={supTablePrefs.isFilterShown('openingBalance')}
+                              onApplyFilter={(v) => supExcel.applyColumnFilter('openingBalance', v)}
+                              onSort={(d) => supExcel.setColumnSort('openingBalance', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {supTablePrefs.isVisible('balanceDue') && (
+                          <ResizableColumnTh
+                            width={supTablePrefs.getWidth('balanceDue')}
+                            minWidth={120}
+                            onWidthChange={(w) => supTablePrefs.setWidth('balanceDue', w)}
+                            className="px-3 py-3"
+                          >
+                            <ExcelColumnHeader
+                              columnKey="balanceDue"
+                              label="مستحقات له"
+                              options={supExcel.getColumnOptions('balanceDue')}
+                              activeFilterValues={supExcel.columnFilters['balanceDue']}
+                              sortDirection={
+                                supExcel.sortState.columnKey === 'balanceDue'
+                                  ? supExcel.sortState.direction
+                                  : null
+                              }
+                              showFilterButton={supTablePrefs.isFilterShown('balanceDue')}
+                              onApplyFilter={(v) => supExcel.applyColumnFilter('balanceDue', v)}
+                              onSort={(d) => supExcel.setColumnSort('balanceDue', d)}
+                            />
+                          </ResizableColumnTh>
+                        )}
+                        {supTablePrefs.isVisible('actions') && (
+                          <ResizableColumnTh
+                            width={supTablePrefs.getWidth('actions')}
+                            minWidth={185}
+                            onWidthChange={(w) => supTablePrefs.setWidth('actions', w)}
+                            className="px-3 py-3"
+                          >
+                            إجراءات وحركات
+                          </ResizableColumnTh>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1453,20 +1574,29 @@ export function PartnersPaymentsView({
                           }}
                           className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-context-menu transition-colors"
                         >
-                          <td className="px-4 py-3">
-                            <div className="font-semibold text-slate-900 dark:text-white">{s.name}</div>
-                            <div className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
-                              {s.phone || 'بدون هاتف'}
-                            </div>
-                          </td>
-                          <td className="px-3 py-3 text-slate-600 dark:text-slate-300">{s.category || 'عام'}</td>
-                          <td className="px-3 py-3 font-mono-num text-xs text-slate-600 dark:text-slate-300">
-                            {formatEGP(s.openingBalance ?? 0)}
-                          </td>
-                          <td className="px-3 py-3 font-mono-num font-bold text-rose-600 dark:text-rose-400">
-                            {formatEGP(s.balanceDue)}
-                          </td>
-                          <td className="px-3 py-3">
+                          {supTablePrefs.isVisible('name') && (
+                            <td className="px-4 py-3">
+                              <div className="font-semibold text-slate-900 dark:text-white">{s.name}</div>
+                              <div className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
+                                {s.phone || 'بدون هاتف'}
+                              </div>
+                            </td>
+                          )}
+                          {supTablePrefs.isVisible('category') && (
+                            <td className="px-3 py-3 text-slate-600 dark:text-slate-300">{s.category || 'عام'}</td>
+                          )}
+                          {supTablePrefs.isVisible('openingBalance') && (
+                            <td className="px-3 py-3 font-mono-num text-xs text-slate-600 dark:text-slate-300">
+                              {formatEGP(s.openingBalance ?? 0)}
+                            </td>
+                          )}
+                          {supTablePrefs.isVisible('balanceDue') && (
+                            <td className="px-3 py-3 font-mono-num font-bold text-rose-600 dark:text-rose-400">
+                              {formatEGP(s.balanceDue)}
+                            </td>
+                          )}
+                          {supTablePrefs.isVisible('actions') && (
+                            <td className="px-3 py-3">
                             <div className="flex flex-wrap items-center gap-1.5">
                               {s.balanceDue > 0 && (
                                 <button
@@ -1523,6 +1653,7 @@ export function PartnersPaymentsView({
                               )}
                             </div>
                           </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>

@@ -6,6 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { StoreAppContext } from '../src/server/createApp.ts';
+import { BACKUP_TABLE_NAMES } from '../src/server/db/backupService.ts';
 import type { BootstrapSnapshot, PermissionKey, StoreSettings } from '../src/shared/types.ts';
 
 const ORIGINAL_ENV = {
@@ -762,7 +763,7 @@ describe('TajirPro HTTP Routes, Authentication, RBAC & Data Exchange Integration
       assert.equal(exportRes.status, 200);
       const backup = exportRes.data;
       assert.equal(backup.formatVersion, '2.0');
-      assert.equal(Object.keys(backup.collections).length, 31);
+      assert.equal(Object.keys(backup.collections).length, BACKUP_TABLE_NAMES.length);
       assert.ok(backup.collections.treasuries.length > 0);
       assert.ok(backup.collections.staff_users.length > 0);
       assert.ok(backup.collections.document_templates.length > 0);

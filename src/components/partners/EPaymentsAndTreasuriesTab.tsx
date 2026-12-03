@@ -1,16 +1,20 @@
-import { Search, X } from 'lucide-react';
+import { Copy, Filter, Search, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { useDataTablePrefs, type DataTableColumnSpec } from '../../hooks/useDataTablePrefs';
 import { useInfiniteScroll } from '../../hooks/useInfiniteScroll';
 import type { PaymentGatewayConfig, PaymentTransaction } from '../../shared/types';
 import { formatDateTimeAr, formatEGP, PAYMENT_METHOD_LABELS } from '../../utils/formatters';
+import { DataTableCustomizer } from '../ui/DataTableCustomizer';
 import {
   ActiveExcelFiltersBar,
   type ExcelColumnDef,
   ExcelColumnHeader,
   InfiniteTableFooter,
+  ResizableColumnTh,
   useExcelTableFilter,
 } from '../ui/ExcelColumnFilter';
+import { RowContextMenu, type ContextMenuItem, type RowContextMenuState } from '../ui/RowContextMenu';
 
 interface EPaymentsAndTreasuriesTabProps {
   transactions: PaymentTransaction[];
@@ -33,6 +37,7 @@ export function EPaymentsAndTreasuriesTab({
   const [payCfg, setPayCfg] = useState<PaymentGatewayConfig>(paymentConfig);
   const [txSearch, setTxSearch] = useState('');
   const debouncedTxSearch = useDebouncedValue(txSearch, 200);
+  const [contextMenu, setContextMenu] = useState<RowContextMenuState<PaymentTransaction> | null>(null);
 
   const baseTx = useMemo(() => {
     const q = debouncedTxSearch.trim().toLowerCase();
@@ -61,6 +66,17 @@ export function EPaymentsAndTreasuriesTab({
     []
   );
   const txExcel = useExcelTableFilter(baseTx, txColumns);
+  const tableColumnSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'invoiceNumber', label: 'المرجع / الفاتورة', locked: true, filterable: true, minWidth: 140 },
+      { key: 'method', label: 'البوابة / الخزينة', filterable: true, minWidth: 140 },
+      { key: 'amount', label: 'المبلغ', filterable: true, minWidth: 100 },
+      { key: 'netAmount', label: 'الصافي بعد العمولة', minWidth: 115 },
+      { key: 'status', label: 'الحالة', filterable: true, minWidth: 100 },
+    ],
+    []
+  );
+  const tablePrefs = useDataTablePrefs('epayment_transactions', tableColumnSpecs);
   const txScroll = useInfiniteScroll(txExcel.filteredRows, {
     batchSize: 12,
     resetKey: `tx-${debouncedTxSearch}-${txExcel.activeFilterKeys.join(',')}-${txExcel.sortState.columnKey}`,
@@ -151,24 +167,27 @@ export function EPaymentsAndTreasuriesTab({
       <div className="lg:col-span-7 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
           <div className="font-display text-sm font-bold">سجل العمليات والتسويات</div>
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={txSearch}
-              onChange={(e) => setTxSearch(e.target.value)}
-              placeholder="بحث برقم الفاتورة أو الخزينة..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-7 text-xs dark:border-slate-700 dark:bg-slate-950"
-            />
-            {txSearch && (
-              <button
-                type="button"
-                onClick={() => setTxSearch('')}
-                className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-56">
+              <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={txSearch}
+                onChange={(e) => setTxSearch(e.target.value)}
+                placeholder="بحث برقم الفاتورة أو الخزينة..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-8 pl-7 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+              {txSearch && (
+                <button
+                  type="button"
+                  onClick={() => setTxSearch('')}
+                  className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <DataTableCustomizer controller={tablePrefs} compact />
           </div>
         </div>
 
@@ -187,7 +206,12 @@ export function EPaymentsAndTreasuriesTab({
             <table className="w-full text-right text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/70 text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
                 <tr>
-                  <th className="px-4 py-2.5">
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('invoiceNumber')}
+                    minWidth={140}
+                    onWidthChange={(w) => tablePrefs.setWidth('invoiceNumber', w)}
+                    className="px-4 py-2.5"
+                  >
                     <ExcelColumnHeader
                       columnKey="invoiceNumber"
                       label="المرجع / الفاتورة"
@@ -200,72 +224,121 @@ export function EPaymentsAndTreasuriesTab({
                       }
                       onApplyFilter={(v) => txExcel.applyColumnFilter('invoiceNumber', v)}
                       onSort={(d) => txExcel.setColumnSort('invoiceNumber', d)}
+                      showFilterButton={tablePrefs.isFilterShown('invoiceNumber')}
                     />
-                  </th>
-                  <th className="px-4 py-2.5">
-                    <ExcelColumnHeader
-                      columnKey="method"
-                      label="البوابة / الخزينة"
-                      options={txExcel.getColumnOptions('method')}
-                      activeFilterValues={txExcel.columnFilters['method']}
-                      sortDirection={
-                        txExcel.sortState.columnKey === 'method' ? txExcel.sortState.direction : null
-                      }
-                      onApplyFilter={(v) => txExcel.applyColumnFilter('method', v)}
-                      onSort={(d) => txExcel.setColumnSort('method', d)}
-                    />
-                  </th>
-                  <th className="px-4 py-2.5">
-                    <ExcelColumnHeader
-                      columnKey="amount"
-                      label="المبلغ"
-                      options={txExcel.getColumnOptions('amount')}
-                      activeFilterValues={txExcel.columnFilters['amount']}
-                      sortDirection={
-                        txExcel.sortState.columnKey === 'amount' ? txExcel.sortState.direction : null
-                      }
-                      onApplyFilter={(v) => txExcel.applyColumnFilter('amount', v)}
-                      onSort={(d) => txExcel.setColumnSort('amount', d)}
-                    />
-                  </th>
-                  <th className="px-4 py-2.5">الصافي بعد العمولة</th>
-                  <th className="px-4 py-2.5">
-                    <ExcelColumnHeader
-                      columnKey="status"
-                      label="الحالة"
-                      options={txExcel.getColumnOptions('status')}
-                      activeFilterValues={txExcel.columnFilters['status']}
-                      sortDirection={
-                        txExcel.sortState.columnKey === 'status' ? txExcel.sortState.direction : null
-                      }
-                      onApplyFilter={(v) => txExcel.applyColumnFilter('status', v)}
-                      onSort={(d) => txExcel.setColumnSort('status', d)}
-                    />
-                  </th>
+                  </ResizableColumnTh>
+                  {tablePrefs.isVisible('method') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('method')}
+                      minWidth={140}
+                      onWidthChange={(w) => tablePrefs.setWidth('method', w)}
+                      className="px-4 py-2.5"
+                    >
+                      <ExcelColumnHeader
+                        columnKey="method"
+                        label="البوابة / الخزينة"
+                        options={txExcel.getColumnOptions('method')}
+                        activeFilterValues={txExcel.columnFilters['method']}
+                        sortDirection={
+                          txExcel.sortState.columnKey === 'method' ? txExcel.sortState.direction : null
+                        }
+                        onApplyFilter={(v) => txExcel.applyColumnFilter('method', v)}
+                        onSort={(d) => txExcel.setColumnSort('method', d)}
+                        showFilterButton={tablePrefs.isFilterShown('method')}
+                      />
+                    </ResizableColumnTh>
+                  )}
+                  {tablePrefs.isVisible('amount') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('amount')}
+                      minWidth={100}
+                      onWidthChange={(w) => tablePrefs.setWidth('amount', w)}
+                      className="px-4 py-2.5"
+                    >
+                      <ExcelColumnHeader
+                        columnKey="amount"
+                        label="المبلغ"
+                        options={txExcel.getColumnOptions('amount')}
+                        activeFilterValues={txExcel.columnFilters['amount']}
+                        sortDirection={
+                          txExcel.sortState.columnKey === 'amount' ? txExcel.sortState.direction : null
+                        }
+                        onApplyFilter={(v) => txExcel.applyColumnFilter('amount', v)}
+                        onSort={(d) => txExcel.setColumnSort('amount', d)}
+                        showFilterButton={tablePrefs.isFilterShown('amount')}
+                      />
+                    </ResizableColumnTh>
+                  )}
+                  {tablePrefs.isVisible('netAmount') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('netAmount')}
+                      minWidth={115}
+                      onWidthChange={(w) => tablePrefs.setWidth('netAmount', w)}
+                      className="px-4 py-2.5"
+                    >
+                      الصافي بعد العمولة
+                    </ResizableColumnTh>
+                  )}
+                  {tablePrefs.isVisible('status') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('status')}
+                      minWidth={100}
+                      onWidthChange={(w) => tablePrefs.setWidth('status', w)}
+                      className="px-4 py-2.5"
+                    >
+                      <ExcelColumnHeader
+                        columnKey="status"
+                        label="الحالة"
+                        options={txExcel.getColumnOptions('status')}
+                        activeFilterValues={txExcel.columnFilters['status']}
+                        sortDirection={
+                          txExcel.sortState.columnKey === 'status' ? txExcel.sortState.direction : null
+                        }
+                        onApplyFilter={(v) => txExcel.applyColumnFilter('status', v)}
+                        onSort={(d) => txExcel.setColumnSort('status', d)}
+                        showFilterButton={tablePrefs.isFilterShown('status')}
+                      />
+                    </ResizableColumnTh>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {txScroll.visibleItems.map((tx) => (
-                  <tr key={tx.id}>
+                  <tr
+                    key={tx.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setContextMenu({ x: e.clientX, y: e.clientY, data: tx });
+                    }}
+                    className="cursor-context-menu hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                  >
                     <td className="px-4 py-2.5">
                       <div className="font-mono-num font-semibold text-slate-900 dark:text-white">
                         {tx.invoiceNumber}
                       </div>
                       <div className="text-[11px] text-slate-500">{formatDateTimeAr(tx.createdAt)}</div>
                     </td>
-                    <td className="px-4 py-2.5">
-                      <div>{tx.treasuryName || PAYMENT_METHOD_LABELS[tx.method]}</div>
-                      {tx.referenceCode && (
-                        <div className="font-mono-num text-[11px] text-slate-500">{tx.referenceCode}</div>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 font-mono-num">{formatEGP(tx.amount)}</td>
-                    <td className="px-4 py-2.5 font-mono-num font-semibold">{formatEGP(tx.netAmount)}</td>
-                    <td className="px-4 py-2.5 font-semibold">
-                      {tx.status === 'settled' && <span className="text-emerald-600">تمت التسوية</span>}
-                      {tx.status === 'pending' && <span className="text-amber-600">آجل معلق</span>}
-                      {tx.status === 'refunded' && <span className="text-rose-600">مسترد</span>}
-                    </td>
+                    {tablePrefs.isVisible('method') && (
+                      <td className="px-4 py-2.5">
+                        <div>{tx.treasuryName || PAYMENT_METHOD_LABELS[tx.method]}</div>
+                        {tx.referenceCode && (
+                          <div className="font-mono-num text-[11px] text-slate-500">{tx.referenceCode}</div>
+                        )}
+                      </td>
+                    )}
+                    {tablePrefs.isVisible('amount') && (
+                      <td className="px-4 py-2.5 font-mono-num">{formatEGP(tx.amount)}</td>
+                    )}
+                    {tablePrefs.isVisible('netAmount') && (
+                      <td className="px-4 py-2.5 font-mono-num font-semibold">{formatEGP(tx.netAmount)}</td>
+                    )}
+                    {tablePrefs.isVisible('status') && (
+                      <td className="px-4 py-2.5 font-semibold">
+                        {tx.status === 'settled' && <span className="text-emerald-600">تمت التسوية</span>}
+                        {tx.status === 'pending' && <span className="text-amber-600">آجل معلق</span>}
+                        {tx.status === 'refunded' && <span className="text-rose-600">مسترد</span>}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -279,6 +352,55 @@ export function EPaymentsAndTreasuriesTab({
             sentinelRef={txScroll.sentinelRef}
           />
         </div>
+
+        {contextMenu && (
+          <RowContextMenu
+            x={contextMenu.x}
+            y={contextMenu.y}
+            title={contextMenu.data.invoiceNumber}
+            subtitle={`${contextMenu.data.treasuryName || PAYMENT_METHOD_LABELS[contextMenu.data.method]} · ${formatEGP(contextMenu.data.amount)}`}
+            onClose={() => setContextMenu(null)}
+            items={((): ContextMenuItem[] => {
+              const tx = contextMenu.data;
+              return [
+                {
+                  id: 'copy-inv',
+                  label: 'نسخ رقم الفاتورة',
+                  icon: <Copy className="h-3.5 w-3.5" />,
+                  onClick: () => navigator.clipboard?.writeText(tx.invoiceNumber).catch(() => undefined),
+                },
+                ...(tx.referenceCode
+                  ? [
+                      {
+                        id: 'copy-ref',
+                        label: 'نسخ كود المرجع الإلكتروني',
+                        icon: <Copy className="h-3.5 w-3.5" />,
+                        onClick: () =>
+                          navigator.clipboard?.writeText(tx.referenceCode).catch(() => undefined),
+                      },
+                    ]
+                  : []),
+                {
+                  id: 'filter-method',
+                  label: `تصفية بنفس البوابة (${PAYMENT_METHOD_LABELS[tx.method]})`,
+                  icon: <Filter className="h-3.5 w-3.5" />,
+                  dividerBefore: true,
+                  onClick: () => txExcel.applyColumnFilter('method', new Set([PAYMENT_METHOD_LABELS[tx.method]])),
+                },
+                ...(tx.treasuryName
+                  ? [
+                      {
+                        id: 'filter-treasury',
+                        label: `تصفية بنفس الخزينة (${tx.treasuryName})`,
+                        icon: <Search className="h-3.5 w-3.5" />,
+                        onClick: () => setTxSearch(tx.treasuryName || ''),
+                      },
+                    ]
+                  : []),
+              ];
+            })()}
+          />
+        )}
       </div>
     </div>
   );

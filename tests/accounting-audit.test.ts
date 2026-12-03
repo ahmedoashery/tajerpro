@@ -420,6 +420,9 @@ describe('TajirPro Comprehensive Financial, Inventory & Shift Accounting Audit',
       terminalName: 'اختبار-1',
     });
 
+    const lateExpiry = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10);
+    const earlyExpiry = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+
     // Purchase late batch first, early batch second
     db.createPurchaseOrder({
       supplierId: supplier.id,
@@ -433,7 +436,7 @@ describe('TajirPro Comprehensive Financial, Inventory & Shift Accounting Audit',
           quantity: 5,
           unitCost: 20,
           batchCode: 'LOT-LATE',
-          expiryDate: '2028-12-31',
+          expiryDate: lateExpiry,
         },
       ],
     });
@@ -449,7 +452,7 @@ describe('TajirPro Comprehensive Financial, Inventory & Shift Accounting Audit',
           quantity: 5,
           unitCost: 20,
           batchCode: 'LOT-EARLY',
-          expiryDate: '2026-06-30',
+          expiryDate: earlyExpiry,
         },
       ],
     });
@@ -1713,7 +1716,7 @@ describe('TajirPro Comprehensive Financial, Inventory & Shift Accounting Audit',
     assert.equal(db.getProductById(product.id)!.stockQty, 10);
     const purchaseAfter = db.getPurchaseOrders().find((p) => p.id === earlierExpiryReceipt.purchase.id)!;
     assert.equal(purchaseAfter.items[0].returnedQuantity, 0);
-    assert.equal(purchaseAfter.returns.length, 0);
+    assert.equal(purchaseAfter.returns?.length ?? 0, 0);
     assert.ok(olderReceipt.purchase.id);
   });
 

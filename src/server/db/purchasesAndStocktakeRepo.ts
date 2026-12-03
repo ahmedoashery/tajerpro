@@ -1225,11 +1225,12 @@ export class PurchasesAndStocktakeRepository {
       const costLayerQty = Number(row.layer_qty || 0);
       const costLayerValue = Number(row.layer_value || 0);
       const reasons: string[] = [];
-      let status: 'eligible' | 'blocked' | 'needs_review' = 'eligible';
+      let isBlocked = false;
+      let needsReviewFlag = false;
 
-      const block = (reason: string) => { status = 'blocked'; reasons.push(reason); };
+      const block = (reason: string) => { isBlocked = true; reasons.push(reason); };
       const review = (reason: string) => {
-        if (status !== 'blocked') status = 'needs_review';
+        needsReviewFlag = true;
         reasons.push(reason);
       };
 
@@ -1263,6 +1264,12 @@ export class PurchasesAndStocktakeRepository {
       if (Number(row.orphan_allocation_count || 0) > 0) {
         block('توجد تخصيصات تشغيلات تاريخية تشير إلى تشغيلات غير موجودة.');
       }
+
+      const status: 'eligible' | 'blocked' | 'needs_review' = isBlocked
+        ? 'blocked'
+        : needsReviewFlag
+          ? 'needs_review'
+          : 'eligible';
 
       return {
         productId: String(row.id),

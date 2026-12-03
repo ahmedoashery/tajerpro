@@ -19,6 +19,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePrint } from '../context/PrintContext';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useDataTablePrefs, type DataTableColumnSpec } from '../hooks/useDataTablePrefs';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useSectionPrefs, type SectionDefinition } from '../hooks/useSectionPrefs';
 import type {
@@ -50,11 +51,13 @@ import {
 } from './inventory/InventoryOperationsModals';
 import { ProductImportModal } from './inventory/ProductImportWorkspace';
 import { AggregateTrackingReconciliationModal } from './inventory/AggregateTrackingReconciliationModal';
+import { DataTableCustomizer } from './ui/DataTableCustomizer';
 import {
   ActiveExcelFiltersBar,
   type ExcelColumnDef,
   ExcelColumnHeader,
   InfiniteTableFooter,
+  ResizableColumnTh,
   useExcelTableFilter,
 } from './ui/ExcelColumnFilter';
 import { RowContextMenu, type RowContextMenuState } from './ui/RowContextMenu';
@@ -199,6 +202,21 @@ export function InventoryView({
 
   const excel = useExcelTableFilter(baseFiltered, excelColumns);
   const filtered = excel.filteredRows;
+
+  const tableColumnSpecs: DataTableColumnSpec[] = useMemo(
+    () => [
+      { key: 'select', label: 'تحديد', locked: true, minWidth: 44 },
+      { key: 'name', label: 'الصنف والباركود', locked: true, filterable: true, minWidth: 180 },
+      { key: 'category', label: 'التصنيف', filterable: true, minWidth: 110 },
+      ...(canViewCosts ? [{ key: 'cost', label: 'سعر الشراء الحالي', minWidth: 120 }] : []),
+      { key: 'currentSalePrice', label: 'سعر البيع الحالي', filterable: true, minWidth: 140 },
+      { key: 'stockQty', label: 'الكمية بالمخزن', filterable: true, minWidth: 120 },
+      { key: 'status', label: 'الحالة', filterable: true, minWidth: 95 },
+      { key: 'actions', label: 'إجراءات', locked: true, minWidth: 240 },
+    ],
+    [canViewCosts]
+  );
+  const tablePrefs = useDataTablePrefs('inventory_products', tableColumnSpecs);
 
   const { visibleItems, visibleCount, totalCount, hasMore, loadMore, sentinelRef } =
     useInfiniteScroll(filtered, {
@@ -551,6 +569,8 @@ export function InventoryView({
             </button>
           </div>
 
+          {viewMode === 'table' && <DataTableCustomizer controller={tablePrefs} compact />}
+
           {isVisible('secondary_tools') && (
             <>
               <button
@@ -794,7 +814,12 @@ export function InventoryView({
             <table className="w-full text-right text-sm">
               <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
                 <tr>
-                  <th className="no-print w-10 px-3 py-3 text-center">
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('select')}
+                    minWidth={44}
+                    onWidthChange={(w) => tablePrefs.setWidth('select', w)}
+                    className="no-print w-10 px-3 py-3 text-center"
+                  >
                     <input
                       type="checkbox"
                       aria-label="تحديد كل الأصناف"
@@ -805,10 +830,15 @@ export function InventoryView({
                         if (checked) filtered.forEach((p) => (next[p.id] = true));
                         setSelectedIds(next);
                       }}
-                      className="h-4 w-4 accent-emerald-600 cursor-pointer"
+                      className="h-4 w-4 accent-[var(--theme-accent)] cursor-pointer"
                     />
-                  </th>
-                  <th className="px-4 py-3">
+                  </ResizableColumnTh>
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('name')}
+                    minWidth={180}
+                    onWidthChange={(w) => tablePrefs.setWidth('name', w)}
+                    className="px-4 py-3"
+                  >
                     <ExcelColumnHeader
                       columnKey="name"
                       label="الصنف والباركود"
@@ -819,64 +849,113 @@ export function InventoryView({
                       }
                       onApplyFilter={(v) => excel.applyColumnFilter('name', v)}
                       onSort={(d) => excel.setColumnSort('name', d)}
+                      showFilterButton={tablePrefs.isFilterShown('name')}
                     />
-                  </th>
-                  <th className="px-4 py-3">
-                    <ExcelColumnHeader
-                      columnKey="category"
-                      label="التصنيف"
-                      options={excel.getColumnOptions('category')}
-                      activeFilterValues={excel.columnFilters['category']}
-                      sortDirection={
-                        excel.sortState.columnKey === 'category' ? excel.sortState.direction : null
-                      }
-                      onApplyFilter={(v) => excel.applyColumnFilter('category', v)}
-                      onSort={(d) => excel.setColumnSort('category', d)}
-                    />
-                  </th>
-                  {canViewCosts && <th className="px-4 py-3">سعر الشراء الحالي</th>}
-                  <th className="px-4 py-3">
-                    <ExcelColumnHeader
-                      columnKey="currentSalePrice"
-                      label="سعر البيع الحالي"
-                      options={excel.getColumnOptions('currentSalePrice')}
-                      activeFilterValues={excel.columnFilters['currentSalePrice']}
-                      sortDirection={
-                        excel.sortState.columnKey === 'currentSalePrice'
-                          ? excel.sortState.direction
-                          : null
-                      }
-                      onApplyFilter={(v) => excel.applyColumnFilter('currentSalePrice', v)}
-                      onSort={(d) => excel.setColumnSort('currentSalePrice', d)}
-                    />
-                  </th>
-                  <th className="px-4 py-3">
-                    <ExcelColumnHeader
-                      columnKey="stockQty"
-                      label="الكمية بالمخزن"
-                      options={excel.getColumnOptions('stockQty')}
-                      activeFilterValues={excel.columnFilters['stockQty']}
-                      sortDirection={
-                        excel.sortState.columnKey === 'stockQty' ? excel.sortState.direction : null
-                      }
-                      onApplyFilter={(v) => excel.applyColumnFilter('stockQty', v)}
-                      onSort={(d) => excel.setColumnSort('stockQty', d)}
-                    />
-                  </th>
-                  <th className="px-4 py-3">
-                    <ExcelColumnHeader
-                      columnKey="status"
-                      label="الحالة"
-                      options={excel.getColumnOptions('status')}
-                      activeFilterValues={excel.columnFilters['status']}
-                      sortDirection={
-                        excel.sortState.columnKey === 'status' ? excel.sortState.direction : null
-                      }
-                      onApplyFilter={(v) => excel.applyColumnFilter('status', v)}
-                      onSort={(d) => excel.setColumnSort('status', d)}
-                    />
-                  </th>
-                  <th className="no-print px-4 py-3">إجراءات</th>
+                  </ResizableColumnTh>
+                  {tablePrefs.isVisible('category') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('category')}
+                      minWidth={110}
+                      onWidthChange={(w) => tablePrefs.setWidth('category', w)}
+                      className="px-4 py-3"
+                    >
+                      <ExcelColumnHeader
+                        columnKey="category"
+                        label="التصنيف"
+                        options={excel.getColumnOptions('category')}
+                        activeFilterValues={excel.columnFilters['category']}
+                        sortDirection={
+                          excel.sortState.columnKey === 'category' ? excel.sortState.direction : null
+                        }
+                        onApplyFilter={(v) => excel.applyColumnFilter('category', v)}
+                        onSort={(d) => excel.setColumnSort('category', d)}
+                        showFilterButton={tablePrefs.isFilterShown('category')}
+                      />
+                    </ResizableColumnTh>
+                  )}
+                  {canViewCosts && tablePrefs.isVisible('cost') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('cost')}
+                      minWidth={120}
+                      onWidthChange={(w) => tablePrefs.setWidth('cost', w)}
+                      className="px-4 py-3"
+                    >
+                      سعر الشراء الحالي
+                    </ResizableColumnTh>
+                  )}
+                  {tablePrefs.isVisible('currentSalePrice') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('currentSalePrice')}
+                      minWidth={140}
+                      onWidthChange={(w) => tablePrefs.setWidth('currentSalePrice', w)}
+                      className="px-4 py-3"
+                    >
+                      <ExcelColumnHeader
+                        columnKey="currentSalePrice"
+                        label="سعر البيع الحالي"
+                        options={excel.getColumnOptions('currentSalePrice')}
+                        activeFilterValues={excel.columnFilters['currentSalePrice']}
+                        sortDirection={
+                          excel.sortState.columnKey === 'currentSalePrice'
+                            ? excel.sortState.direction
+                            : null
+                        }
+                        onApplyFilter={(v) => excel.applyColumnFilter('currentSalePrice', v)}
+                        onSort={(d) => excel.setColumnSort('currentSalePrice', d)}
+                        showFilterButton={tablePrefs.isFilterShown('currentSalePrice')}
+                      />
+                    </ResizableColumnTh>
+                  )}
+                  {tablePrefs.isVisible('stockQty') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('stockQty')}
+                      minWidth={120}
+                      onWidthChange={(w) => tablePrefs.setWidth('stockQty', w)}
+                      className="px-4 py-3"
+                    >
+                      <ExcelColumnHeader
+                        columnKey="stockQty"
+                        label="الكمية بالمخزن"
+                        options={excel.getColumnOptions('stockQty')}
+                        activeFilterValues={excel.columnFilters['stockQty']}
+                        sortDirection={
+                          excel.sortState.columnKey === 'stockQty' ? excel.sortState.direction : null
+                        }
+                        onApplyFilter={(v) => excel.applyColumnFilter('stockQty', v)}
+                        onSort={(d) => excel.setColumnSort('stockQty', d)}
+                        showFilterButton={tablePrefs.isFilterShown('stockQty')}
+                      />
+                    </ResizableColumnTh>
+                  )}
+                  {tablePrefs.isVisible('status') && (
+                    <ResizableColumnTh
+                      width={tablePrefs.getWidth('status')}
+                      minWidth={95}
+                      onWidthChange={(w) => tablePrefs.setWidth('status', w)}
+                      className="px-4 py-3"
+                    >
+                      <ExcelColumnHeader
+                        columnKey="status"
+                        label="الحالة"
+                        options={excel.getColumnOptions('status')}
+                        activeFilterValues={excel.columnFilters['status']}
+                        sortDirection={
+                          excel.sortState.columnKey === 'status' ? excel.sortState.direction : null
+                        }
+                        onApplyFilter={(v) => excel.applyColumnFilter('status', v)}
+                        onSort={(d) => excel.setColumnSort('status', d)}
+                        showFilterButton={tablePrefs.isFilterShown('status')}
+                      />
+                    </ResizableColumnTh>
+                  )}
+                  <ResizableColumnTh
+                    width={tablePrefs.getWidth('actions')}
+                    minWidth={240}
+                    onWidthChange={(w) => tablePrefs.setWidth('actions', w)}
+                    className="no-print px-4 py-3"
+                  >
+                    إجراءات
+                  </ResizableColumnTh>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -909,7 +988,7 @@ export function InventoryView({
                           onChange={(e) =>
                             setSelectedIds((prev) => ({ ...prev, [p.id]: e.target.checked }))
                           }
-                          className="h-4 w-4 accent-emerald-600 cursor-pointer"
+                          className="h-4 w-4 accent-[var(--theme-accent)] cursor-pointer"
                         />
                       </td>
                       <td className="px-4 py-3">
@@ -918,32 +997,40 @@ export function InventoryView({
                           {p.barcode} {p.attributeValue ? `· ${p.attributeValue}` : ''}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{p.category}</td>
-                      {canViewCosts && (
+                      {tablePrefs.isVisible('category') && (
+                        <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{p.category}</td>
+                      )}
+                      {canViewCosts && tablePrefs.isVisible('cost') && (
                         <td className="px-4 py-3 font-mono-num font-medium text-slate-700 dark:text-slate-300">
                           {formatEGP(p.currentCostPrice)}
                         </td>
                       )}
-                      <td className="px-4 py-3 font-mono-num">
-                        <div className="font-bold text-slate-900 dark:text-white">
-                          {formatEGP(p.currentSalePrice)}
-                        </div>
-                        {(p.halfWholesalePrice > 0 || p.wholesalePrice > 0) && (
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            ن.جملة {formatNum(p.halfWholesalePrice || p.currentSalePrice)} · جملة{' '}
-                            {formatNum(p.wholesalePrice || p.currentSalePrice)}
+                      {tablePrefs.isVisible('currentSalePrice') && (
+                        <td className="px-4 py-3 font-mono-num">
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            {formatEGP(p.currentSalePrice)}
                           </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 font-mono-num">
-                        <span className="font-bold text-slate-900 dark:text-white">
-                          {formatNum(p.stockQty)}
-                        </span>{' '}
-                        <span className="text-xs text-slate-500">{p.unit}</span>
-                      </td>
-                      <td className={`px-4 py-3 text-xs font-semibold ${statusColor}`}>
-                        {statusText}
-                      </td>
+                          {(p.halfWholesalePrice > 0 || p.wholesalePrice > 0) && (
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              ن.جملة {formatNum(p.halfWholesalePrice || p.currentSalePrice)} · جملة{' '}
+                              {formatNum(p.wholesalePrice || p.currentSalePrice)}
+                            </div>
+                          )}
+                        </td>
+                      )}
+                      {tablePrefs.isVisible('stockQty') && (
+                        <td className="px-4 py-3 font-mono-num">
+                          <span className="font-bold text-slate-900 dark:text-white">
+                            {formatNum(p.stockQty)}
+                          </span>{' '}
+                          <span className="text-xs text-slate-500">{p.unit}</span>
+                        </td>
+                      )}
+                      {tablePrefs.isVisible('status') && (
+                        <td className={`px-4 py-3 text-xs font-semibold ${statusColor}`}>
+                          {statusText}
+                        </td>
+                      )}
                       <td className="no-print px-4 py-3">
                         <div className="flex items-center gap-2">
                           {canEditStockAndPrices && (

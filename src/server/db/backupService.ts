@@ -18,6 +18,7 @@ export const BACKUP_UNENCRYPTED_SECURITY_WARNING =
 
 export const BACKUP_TABLE_NAMES = [
   'store_settings',
+  'activity_inventory_policies',
   'staff_users',
   'treasuries',
   'suppliers',
@@ -36,11 +37,16 @@ export const BACKUP_TABLE_NAMES = [
   'purchase_orders',
   'product_price_history',
   'stock_movements',
+  'inventory_cost_transactions',
+  'inventory_cost_migration_issues',
   'equity_drawings',
   'invoice_items',
   'invoice_payment_allocations',
   'purchase_items',
   'product_batches',
+  'inventory_cost_layers',
+  'inventory_cost_allocations',
+  'inventory_batch_issue_allocations',
   'sales_quotations',
   'invoice_returns',
   'invoice_return_items',
@@ -53,6 +59,12 @@ export const BACKUP_TABLE_NAMES = [
 export type BackupTableName = (typeof BACKUP_TABLE_NAMES)[number];
 
 const REVERSE_DELETE_ORDER: readonly BackupTableName[] = [
+  'inventory_cost_allocations',
+  'inventory_batch_issue_allocations',
+  'inventory_cost_migration_issues',
+  'inventory_cost_layers',
+  'inventory_cost_transactions',
+  'activity_inventory_policies',
   'invoice_return_items',
   'invoice_returns',
   'purchase_return_items',
@@ -103,6 +115,7 @@ interface RelationshipSpec {
 
 interface TableSpec {
   name: BackupTableName;
+  primaryKey?: string;
   orderBy: string;
   columns: readonly ColumnSpec[];
   excludedExportColumns?: readonly string[];
@@ -127,6 +140,7 @@ const TABLE_SPECS: Record<BackupTableName, TableSpec> = {
       { name: 'role_permissions_json', kind: 'string', defaultVal: '{}' },
       { name: 'vat_percent', kind: 'number', defaultVal: 0 },
       { name: 'allow_negative_stock', kind: 'boolean_int', defaultVal: 0 },
+      { name: 'allow_duplicate_invoice_items', kind: 'boolean_int', defaultVal: 0 },
       { name: 'auto_print_after_sale', kind: 'boolean_int', defaultVal: 0 },
       { name: 'require_login_on_start', kind: 'boolean_int', defaultVal: 1 },
       { name: 'print_template_json', kind: 'string', defaultVal: '{}' },
@@ -134,6 +148,20 @@ const TABLE_SPECS: Record<BackupTableName, TableSpec> = {
       { name: 'skip_demo_seed', kind: 'boolean_int', defaultVal: 1 },
       { name: 'setup_completed', kind: 'boolean_int', defaultVal: 1 },
       { name: 'custom_activities_json', kind: 'string', defaultVal: '[]' },
+    ],
+  },
+  activity_inventory_policies: {
+    name: 'activity_inventory_policies',
+    primaryKey: 'activity_id',
+    orderBy: 'activity_id ASC',
+    columns: [
+      { name: 'activity_id', kind: 'string' },
+      { name: 'valuation_method', kind: 'string', defaultVal: 'FIFO' },
+      { name: 'default_issue_policy', kind: 'string', defaultVal: 'FEFO' },
+      { name: 'locked_at', kind: 'nullable_string', defaultVal: null },
+      { name: 'policy_version', kind: 'integer', defaultVal: 1 },
+      { name: 'created_at', kind: 'string' },
+      { name: 'updated_at', kind: 'string' },
     ],
   },
   staff_users: {
@@ -323,6 +351,7 @@ const TABLE_SPECS: Record<BackupTableName, TableSpec> = {
       { name: 'min_stock_alert', kind: 'number', defaultVal: 5 },
       { name: 'max_stock_limit', kind: 'number', defaultVal: 60 },
       { name: 'supplier_id', kind: 'nullable_string', defaultVal: null },
+      { name: 'inventory_tracking_mode', kind: 'string', defaultVal: 'legacy' },
       { name: 'updated_at', kind: 'string' },
     ],
     relationships: [
@@ -553,6 +582,7 @@ const TABLE_SPECS: Record<BackupTableName, TableSpec> = {
       { name: 'unit', kind: 'string' },
       { name: 'quantity', kind: 'number' },
       { name: 'unit_cost_at_sale', kind: 'number' },
+      { name: 'line_cost_at_sale', kind: 'number', defaultVal: 0 },
       { name: 'unit_sale_price', kind: 'number' },
       { name: 'price_tier', kind: 'string', defaultVal: 'retail' },
       { name: 'discount_amount', kind: 'number', defaultVal: 0 },
@@ -596,6 +626,7 @@ const TABLE_SPECS: Record<BackupTableName, TableSpec> = {
       { name: 'unit_cost', kind: 'number' },
       { name: 'new_sale_price', kind: 'nullable_number', defaultVal: null },
       { name: 'line_total', kind: 'number' },
+      { name: 'batch_id', kind: 'nullable_string', defaultVal: null },
       { name: 'batch_code', kind: 'string', defaultVal: '' },
       { name: 'expiry_date', kind: 'nullable_string', defaultVal: null },
       { name: 'returned_quantity', kind: 'number', defaultVal: 0 },
@@ -775,6 +806,107 @@ const TABLE_SPECS: Record<BackupTableName, TableSpec> = {
     ],
     relationships: [
       { column: 'actor_user_id', targetTable: 'staff_users|system', classification: 'polymorphic', nullable: false },
+    ],
+  },
+  inventory_cost_transactions: {
+    name: 'inventory_cost_transactions',
+    orderBy: 'created_at ASC, id ASC',
+    columns: [
+      { name: 'id', kind: 'string' },
+      { name: 'product_id', kind: 'string' },
+      { name: 'activity_id', kind: 'string' },
+      { name: 'movement_type', kind: 'string' },
+      { name: 'source_type', kind: 'string' },
+      { name: 'source_id', kind: 'string' },
+      { name: 'quantity_delta', kind: 'number' },
+      { name: 'value_delta', kind: 'number' },
+      { name: 'unit_cost', kind: 'number', defaultVal: 0 },
+      { name: 'actor_name', kind: 'string', defaultVal: '' },
+      { name: 'notes', kind: 'string', defaultVal: '' },
+      { name: 'created_at', kind: 'string' },
+    ],
+    relationships: [
+      { column: 'product_id', targetTable: 'products', classification: 'mandatory', nullable: false },
+    ],
+  },
+  inventory_cost_migration_issues: {
+    name: 'inventory_cost_migration_issues',
+    orderBy: 'created_at ASC, id ASC',
+    columns: [
+      { name: 'id', kind: 'string' },
+      { name: 'product_id', kind: 'string' },
+      { name: 'issue_code', kind: 'string' },
+      { name: 'expected_qty', kind: 'number', defaultVal: 0 },
+      { name: 'observed_qty', kind: 'number', defaultVal: 0 },
+      { name: 'details', kind: 'string', defaultVal: '' },
+      { name: 'status', kind: 'string', defaultVal: 'open' },
+      { name: 'created_at', kind: 'string' },
+      { name: 'resolved_at', kind: 'nullable_string', defaultVal: null },
+    ],
+    relationships: [
+      { column: 'product_id', targetTable: 'products', classification: 'mandatory', nullable: false },
+    ],
+  },
+  inventory_cost_layers: {
+    name: 'inventory_cost_layers',
+    orderBy: 'received_at ASC, sequence_no ASC, id ASC',
+    columns: [
+      { name: 'id', kind: 'string' },
+      { name: 'product_id', kind: 'string' },
+      { name: 'activity_id', kind: 'string' },
+      { name: 'source_type', kind: 'string' },
+      { name: 'source_id', kind: 'string' },
+      { name: 'source_line_id', kind: 'nullable_string', defaultVal: null },
+      { name: 'batch_id', kind: 'nullable_string', defaultVal: null },
+      { name: 'received_at', kind: 'string' },
+      { name: 'sequence_no', kind: 'integer', defaultVal: 0 },
+      { name: 'original_qty', kind: 'number' },
+      { name: 'remaining_qty', kind: 'number' },
+      { name: 'unit_cost', kind: 'number' },
+      { name: 'original_value', kind: 'number' },
+      { name: 'remaining_value', kind: 'number' },
+      { name: 'created_at', kind: 'string' },
+    ],
+    relationships: [
+      { column: 'product_id', targetTable: 'products', classification: 'mandatory', nullable: false },
+      { column: 'batch_id', targetTable: 'product_batches', classification: 'optional', nullable: true },
+    ],
+  },
+  inventory_cost_allocations: {
+    name: 'inventory_cost_allocations',
+    orderBy: 'created_at ASC, id ASC',
+    columns: [
+      { name: 'id', kind: 'string' },
+      { name: 'invoice_id', kind: 'string' },
+      { name: 'invoice_item_id', kind: 'string' },
+      { name: 'layer_id', kind: 'nullable_string', defaultVal: null },
+      { name: 'quantity', kind: 'number' },
+      { name: 'unit_cost', kind: 'number' },
+      { name: 'total_cost', kind: 'number' },
+      { name: 'valuation_method', kind: 'string' },
+      { name: 'created_at', kind: 'string' },
+    ],
+    relationships: [
+      { column: 'invoice_id', targetTable: 'invoices', classification: 'mandatory', nullable: false },
+      { column: 'invoice_item_id', targetTable: 'invoice_items', classification: 'mandatory', nullable: false },
+      { column: 'layer_id', targetTable: 'inventory_cost_layers', classification: 'optional', nullable: true },
+    ],
+  },
+  inventory_batch_issue_allocations: {
+    name: 'inventory_batch_issue_allocations',
+    orderBy: 'created_at ASC, id ASC',
+    columns: [
+      { name: 'id', kind: 'string' },
+      { name: 'invoice_id', kind: 'string' },
+      { name: 'invoice_item_id', kind: 'string' },
+      { name: 'batch_id', kind: 'string' },
+      { name: 'quantity', kind: 'number' },
+      { name: 'created_at', kind: 'string' },
+    ],
+    relationships: [
+      { column: 'invoice_id', targetTable: 'invoices', classification: 'mandatory', nullable: false },
+      { column: 'invoice_item_id', targetTable: 'invoice_items', classification: 'mandatory', nullable: false },
+      { column: 'batch_id', targetTable: 'product_batches', classification: 'mandatory', nullable: false },
     ],
   },
 };
@@ -1911,7 +2043,8 @@ function validatePreparedObject(
         continue;
       }
 
-      const rawId = tableName === 'store_settings' ? String(rawRow.id ?? '') : String(rawRow.id ?? '').trim();
+      const pkField = spec.primaryKey || 'id';
+      const rawId = tableName === 'store_settings' ? String(rawRow[pkField] ?? '') : String(rawRow[pkField] ?? '').trim();
       const rowLabel = rawId || `index:${idx}`;
 
       if (!rawId) {
@@ -1920,8 +2053,8 @@ function validatePreparedObject(
           severity: 'error',
           table: tableName,
           recordId: rowLabel,
-          field: 'id',
-          message: `المفتاح الأساسي (id) مفقود في الجدول "${tableName}" (صف ${idx + 1}).`,
+          field: pkField,
+          message: `المفتاح الأساسي (${pkField}) مفقود في الجدول "${tableName}" (صف ${idx + 1}).`,
         });
       } else if (seenPks.has(rawId)) {
         report.errors.push({
@@ -1929,7 +2062,7 @@ function validatePreparedObject(
           severity: 'error',
           table: tableName,
           recordId: rawId,
-          field: 'id',
+          field: pkField,
           message: `تكرار المفتاح الأساسي "${rawId}" في الجدول "${tableName}".`,
         });
       } else {
@@ -2066,8 +2199,9 @@ function validatePreparedObject(
     const rels = TABLE_SPECS[tableName].relationships;
     if (!rels || rels.length === 0) continue;
 
+    const pkField = TABLE_SPECS[tableName].primaryKey || 'id';
     for (const row of coercedCollections[tableName]) {
-      const rowId = String(row.id);
+      const rowId = String(row[pkField]);
       for (const rel of rels) {
         const rawRef = row[rel.column];
         if (rawRef === null || rawRef === undefined || rawRef === '') {

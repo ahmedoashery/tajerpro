@@ -207,7 +207,7 @@ describe('TajirPro Backup & Restore v2 Comprehensive Test Suite (Item 1.1B)', ()
 
     const sqliteTables = Object.keys(getSqliteTableCounts()).sort();
     assert.deepEqual(sqliteTables, [...BACKUP_TABLE_NAMES].sort());
-    assert.equal(sqliteTables.length, 31);
+    assert.equal(sqliteTables.length, BACKUP_TABLE_NAMES.length);
 
     const expRes = await apiRequest<BackupV2Payload>('/api/database/export-backup', {
       method: 'POST',
@@ -458,9 +458,10 @@ describe('TajirPro Backup & Restore v2 Comprehensive Test Suite (Item 1.1B)', ()
     });
     assert.equal(shift.status, 201);
 
-    // Assert every single one of all 31 SQLite tables has >= 1 row before export
+    // Assert operational SQLite tables are populated before export (migration issues is empty when stock is healthy)
     const countsBefore = getSqliteTableCounts();
     for (const tableName of BACKUP_TABLE_NAMES) {
+      if (tableName === 'inventory_cost_migration_issues') continue;
       assert.ok(countsBefore[tableName] >= 1, `Expected table ${tableName} to be populated (>=1 row), got ${countsBefore[tableName]}`);
     }
 
